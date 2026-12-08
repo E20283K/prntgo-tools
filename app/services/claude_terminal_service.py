@@ -117,7 +117,7 @@ class ClaudePtyManager:
                     "--mcp-config",
                     str(CLAUDE_MCP_CONFIG_PATH),
                     "--allowedTools",
-                    "mcp__vectorcraft__*,Read,Write,Edit,MultiEdit,Glob,Grep,LS,Bash",
+                    "mcp__vectorcraft__*,Read,Write,Edit,MultiEdit,Glob,Grep,LS,Bash,Skill",
                 ]
             elif os.name == "posix":
                 cmd = [bash_bin]

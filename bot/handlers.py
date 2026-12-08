@@ -884,16 +884,44 @@ async def cb_ai_run_vectorize(call: CallbackQuery, state: FSMContext) -> None:
     user_id = call.from_user.id
     _cancel_ai_timer(user_id)
     data = await state.get_data()
-    if not data.get("pending_files"):
-        await call.answer("Biriktirilgan rasm topilmadi.", show_alert=True)
+    pending_files = data.get("pending_files") or []
+    if not pending_files:
+        await call.answer("Biriktirilgan fayl topilmadi.", show_alert=True)
         return
-    await state.update_data(
-        pending_prompt=(
-            "Ushbu rasmdagi etiketka/dizaynni barcha matnlari, ranglari, shakllari "
-            "va joylashuvi bilan aniq vektor formatida qayta chizib ber."
+    pdf_count = sum(1 for f in pending_files if str(f.get("name") or "").lower().endswith(".pdf"))
+    if pdf_count > 1:
+        await state.update_data(
+            width_mm=None,
+            height_mm=None,
+            pending_prompt=(
+                f"Biriktirilgan {pdf_count} ta PDF faylning har birini alohida-alohida tahlil qilib, "
+                "barcha rastr elementlarni (g'amxo'rlik belgilari, shtrix-kodlar, logotip) 100% CMYK K100 "
+                "vektorga o'tkaz. Barcha fayllar bo'ylab umumiy dizayn konsistensiyasini (bir xil logotip, "
+                "bir xil ginetex belgilar, bir xil shtrix-kod uslubi) saqla, har bir PDF ning o'z asl sahifa "
+                "soni va o'lchamini buzma (`pdf-vector-rebuilder` skilli bo'yicha)."
+            ),
         )
-    )
-    await call.answer("Rasmni vektorlashtirish boshlandi!")
+        await call.answer(f"{pdf_count} ta PDF ni 100% vektorga o'tkazish boshlandi!")
+    elif pdf_count == 1:
+        await state.update_data(
+            width_mm=None,
+            height_mm=None,
+            pending_prompt=(
+                "Biriktirilgan PDF faylni to'liq tahlil qilib, barcha rastr elementlarni "
+                "(g'amxo'rlik belgilari, shtrix-kodlar, logotip) 100% CMYK K100 vektorga o'tkaz. "
+                "Asl sahifalar soni, aniq sahifa o'lchami va barcha elementlarning joylashuvi "
+                "100% saqlanib qolsin (`pdf-vector-rebuilder` skilli bo'yicha)."
+            ),
+        )
+        await call.answer("PDF ni 100% vektorga o'tkazish boshlandi!")
+    else:
+        await state.update_data(
+            pending_prompt=(
+                "Ushbu rasmdagi etiketka/dizaynni barcha matnlari, ranglari, shakllari "
+                "va joylashuvi bilan aniq vektor formatida qayta chizib ber."
+            )
+        )
+        await call.answer("Rasmni vektorlashtirish boshlandi!")
     await _execute_bot_ai_design(call.message, state, user_id)
 
 
@@ -989,11 +1017,18 @@ async def _handle_ai_design_input(message: Message, state: FSMContext) -> None:
                     cur_prompt = (cur_data.get("pending_prompt") or "").strip()
                     if cur_prompt or not cur_files:
                         return
+                    pdf_count = sum(1 for f in cur_files if str(f.get("name") or "").lower().endswith(".pdf"))
+                    if pdf_count > 1:
+                        btn_label = f"✨ {pdf_count} ta PDF ni alohida 100% vektorga o'tkazish"
+                    elif pdf_count == 1:
+                        btn_label = "✨ PDF ni 100% vektorga o'tkazish (asl o'lchamda)"
+                    else:
+                        btn_label = "✨ Shu rasmni vektorlashtirish"
                     kb = InlineKeyboardMarkup(
                         inline_keyboard=[
                             [
                                 InlineKeyboardButton(
-                                    text="✨ Shu rasmni vektorlashtirish",
+                                    text=btn_label,
                                     callback_data="ai_run:vectorize",
                                 )
                             ],
@@ -1102,47 +1137,74 @@ async def _execute_bot_ai_design(target_msg: Message, state: FSMContext, user_id
         job_id = res["job_id"]
         vc_file = res.get("vectorcraft_file")
         pdf_file = res.get("pdf_file")
+        pdf_files = list(res.get("pdf_files") or [])
+        if not pdf_files and pdf_file:
+            pdf_files = [pdf_file]
+        zip_file = res.get("zip_file")
         reply_summary = (res.get("assistant_reply") or "").strip()
         if len(reply_summary) > 650:
             reply_summary = reply_summary[:650] + "..."
         safe_summary = html.escape(reply_summary)
 
-        # 1. Send .vectorcraft file if present
-        if vc_file:
+        # 1. Send .vectorcraft file if present (single-design mode)
+        if vc_file and len(pdf_files) <= 1:
             vc_path = get_job_output_file(job_id, vc_file)
             await target_msg.answer_document(
                 FSInputFile(str(vc_path)),
                 caption=f"🎨 <b>VectorCraft standart fayli:</b> <code>{html.escape(vc_file)}</code>",
             )
 
-        # 2. Send .pdf file with Val Montaji & CorelDRAW (.cdr) buttons
-        if pdf_file:
-            pdf_path = get_job_output_file(job_id, pdf_file)
-            kb = InlineKeyboardMarkup(
-                inline_keyboard=[
+        # 2. Send all generated .pdf files (single or multi-PDF batch)
+        if pdf_files:
+            total_pdfs = len(pdf_files)
+            for idx_pf, pf in enumerate(pdf_files, start=1):
+                is_last = idx_pf == total_pdfs
+                pdf_path = get_job_output_file(job_id, pf)
+                buttons = [
                     [
                         InlineKeyboardButton(
                             text="⚙️ Val Montajiga joylashtirish →",
-                            callback_data=f"handoff:{job_id}:{pdf_file}",
+                            callback_data=f"handoff:{job_id}:{pf}",
                         )
-                    ],
-                    [
-                        InlineKeyboardButton(
-                            text="🟢 CorelDRAW (.cdr v18 / X8) Paket",
-                            callback_data=f"cdr:{job_id}:18:0",
-                        )
-                    ],
-                    [InlineKeyboardButton(text="🏠 Bosh menyu", callback_data="menu:home")],
+                    ]
                 ]
-            )
-            await target_msg.answer_document(
-                FSInputFile(str(pdf_path)),
-                caption=(
-                    f"✅ <b>AI Dizayn PDF tayyor!</b> ({res.get('duration_sec', 0)} s)\n\n"
-                    + (f"💬 <b>Claude hisoboti:</b>\n{safe_summary}" if safe_summary else "")
-                ),
-                reply_markup=kb,
-            )
+                if is_last:
+                    buttons.append(
+                        [
+                            InlineKeyboardButton(
+                                text="🟢 CorelDRAW (.cdr v18 / X8) Paket",
+                                callback_data=f"cdr:{job_id}:18:0",
+                            )
+                        ]
+                    )
+                    buttons.append([InlineKeyboardButton(text="🏠 Bosh menyu", callback_data="menu:home")])
+
+                if total_pdfs > 1:
+                    cap = f"✅ <b>PDF ({idx_pf}/{total_pdfs}):</b> <code>{html.escape(pf)}</code>"
+                    if is_last:
+                        cap += f" ({res.get('duration_sec', 0)} s)"
+                        if safe_summary:
+                            cap += f"\n\n💬 <b>Claude hisoboti:</b>\n{safe_summary}"
+                else:
+                    cap = (
+                        f"✅ <b>AI Dizayn PDF tayyor!</b> ({res.get('duration_sec', 0)} s)\n\n"
+                        + (f"💬 <b>Claude hisoboti:</b>\n{safe_summary}" if safe_summary else "")
+                    )
+
+                await target_msg.answer_document(
+                    FSInputFile(str(pdf_path)),
+                    caption=cap,
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
+                )
+
+            # In multi-PDF batch mode, also send the combined ZIP archive for 1-click download
+            if total_pdfs > 1 and zip_file:
+                zip_path = get_job_output_file(job_id, zip_file)
+                if zip_path.is_file():
+                    await target_msg.answer_document(
+                        FSInputFile(str(zip_path)),
+                        caption=f"📦 <b>Barcha {total_pdfs} ta vektorli PDF (ZIP arxiv):</b> <code>{html.escape(zip_file)}</code>",
+                    )
         else:
             await target_msg.answer(
                 f"ℹ️ <b>Claude javobi:</b>\n{safe_summary or 'Fayl yaratilmadi.'}",

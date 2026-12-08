@@ -420,6 +420,7 @@ export interface AiDesignGenerateResponse {
   output_files: AiDesignOutputFile[]
   vectorcraft_file?: string | null
   pdf_file?: string | null
+  pdf_files?: string[]
   svg_file?: string | null
   preview_file?: string | null
   zip_file?: string | null

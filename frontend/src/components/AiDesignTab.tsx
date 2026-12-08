@@ -154,6 +154,14 @@ const DESIGN_PRESETS = [
     prompt:
       "50x50 mm kvadrat artboard ichida yorqin yulduz/rozetka shaklidagi aksiya stikerini yarat. Qizil va sariq kontrast ranglar, markazda katta 'PREMIUM SIFAT' va '100% KAFOLAT' yozuvi hamda dekorativ aylana hoshiyalar bo'lsin.",
   },
+  {
+    label: "PDF → 100% Vektor (Asl o'lcham)",
+    width: "",
+    height: "",
+    basename: "vectorized_pdf",
+    prompt:
+      "Biriktirilgan PDF faylni to'liq tahlil qilib, barcha rastr elementlarni (g'amxo'rlik belgilari, shtrix-kodlar, logotip) 100% CMYK K100 vektorga o'tkaz. Asl sahifalar soni, aniq sahifa o'lchami va barcha elementlarning joylashuvi 100% saqlanib qolsin.",
+  },
 ]
 
 export function AiDesignTab({
@@ -174,6 +182,7 @@ export function AiDesignTab({
   const [prompt, setPrompt] = useState(DESIGN_PRESETS[0].prompt)
   const [widthMm, setWidthMm] = useState(DESIGN_PRESETS[0].width)
   const [heightMm, setHeightMm] = useState(DESIGN_PRESETS[0].height)
+  const [keepOriginalPdfSize, setKeepOriginalPdfSize] = useState(false)
   const [outputBasename, setOutputBasename] = useState(DESIGN_PRESETS[0].basename)
   const [selectedSkills, setSelectedSkills] = useState<string[]>([])
   const [selectedAssets, setSelectedAssets] = useState<string[]>([])
@@ -202,7 +211,20 @@ export function AiDesignTab({
       const existing = new Set(prev.map(key))
       return [...prev, ...normalized.filter((f) => !existing.has(key(f)))]
     })
-    toast.success(`${normalized.length} ta fayl biriktirildi (${source})`)
+    const hasPdf = normalized.some((f) => /\.pdf$/i.test(f.name))
+    if (hasPdf) {
+      setKeepOriginalPdfSize(true)
+      const firstPdf = normalized.find((f) => /\.pdf$/i.test(f.name))
+      if (firstPdf) {
+        const stem = firstPdf.name.replace(/\.pdf$/i, "").replace(/[^a-zA-Z0-9_-]+/g, "_")
+        if (stem) setOutputBasename(`${stem}_vector`)
+      }
+      toast.success(
+        `${normalized.length} ta fayl biriktirildi (${source}) — asl PDF o'lchamini saqlash yoqildi`
+      )
+    } else {
+      toast.success(`${normalized.length} ta fayl biriktirildi (${source})`)
+    }
   }, [])
 
   const handlePasteFiles = useCallback(
@@ -220,7 +242,13 @@ export function AiDesignTab({
   )
 
   function removeInputFile(index: number) {
-    setInputFiles((prev) => prev.filter((_, i) => i !== index))
+    setInputFiles((prev) => {
+      const next = prev.filter((_, i) => i !== index)
+      if (!next.some((f) => /\.pdf$/i.test(f.name))) {
+        setKeepOriginalPdfSize(false)
+      }
+      return next
+    })
   }
   const [sourceJobId, setSourceJobId] = useState<string | null>(null)
   const [sourceFilename, setSourceFilename] = useState<string | null>(null)
@@ -243,6 +271,18 @@ export function AiDesignTab({
     if (el && logStickRef.current) el.scrollTop = el.scrollHeight
   }, [runLogs])
   const [result, setResult] = useState<AiDesignGenerateResponse | null>(null)
+  const [activePdfFile, setActivePdfFile] = useState<string | null>(null)
+  const resultPdfFiles = result
+    ? result.pdf_files && result.pdf_files.length > 0
+      ? result.pdf_files
+      : result.output_files
+          .filter((f) => f.ext === ".pdf")
+          .map((f) => f.filename)
+    : []
+  const selectedPdfFile =
+    activePdfFile && resultPdfFiles.includes(activePdfFile)
+      ? activePdfFile
+      : (result?.pdf_file ?? resultPdfFiles[0] ?? null)
 
   // Claude Auth & Login state
   const [oauthTokenInput, setOauthTokenInput] = useState("")
@@ -556,8 +596,10 @@ export function AiDesignTab({
       fd.append("prompt", prompt.trim())
       fd.append("skill_slugs_json", JSON.stringify(selectedSkills))
       fd.append("asset_names_json", JSON.stringify(selectedAssets))
-      if (widthMm.trim()) fd.append("width_mm", widthMm.trim())
-      if (heightMm.trim()) fd.append("height_mm", heightMm.trim())
+      if (!keepOriginalPdfSize) {
+        if (widthMm.trim()) fd.append("width_mm", widthMm.trim())
+        if (heightMm.trim()) fd.append("height_mm", heightMm.trim())
+      }
       fd.append("output_basename", outputBasename.trim() || "design")
       if (sourceJobId && sourceFilename) {
         fd.append("source_job_id", sourceJobId)
@@ -598,6 +640,7 @@ export function AiDesignTab({
 
         if (snap.status === "done" && snap.result) {
           setResult(snap.result)
+          setActivePdfFile(snap.result.pdf_file ?? null)
           toast.success("Dizayn muvaffaqiyatli generatsiya qilindi!")
           break
         }
@@ -828,6 +871,7 @@ export function AiDesignTab({
                           setPrompt(preset.prompt)
                           setWidthMm(preset.width)
                           setHeightMm(preset.height)
+                          setKeepOriginalPdfSize(!preset.width && !preset.height)
                           setOutputBasename(preset.basename)
                         }}
                       >
@@ -875,38 +919,53 @@ export function AiDesignTab({
                 </div>
 
                 {/* Dimensions & Filename */}
-                <div className="grid grid-cols-3 gap-3">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="ai-w">Kenglik (mm)</Label>
-                    <Input
-                      id="ai-w"
-                      type="number"
-                      step="0.5"
-                      value={widthMm}
-                      onChange={(e) => setWidthMm(e.target.value)}
-                      placeholder="60"
-                    />
+                <div className="space-y-2">
+                  <div className="grid grid-cols-3 gap-3">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="ai-w">Kenglik (mm)</Label>
+                      <Input
+                        id="ai-w"
+                        type="number"
+                        step="0.5"
+                        value={keepOriginalPdfSize ? "" : widthMm}
+                        disabled={keepOriginalPdfSize}
+                        onChange={(e) => setWidthMm(e.target.value)}
+                        placeholder={keepOriginalPdfSize ? "Asl PDF" : "60"}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="ai-h">Balandlik (mm)</Label>
+                      <Input
+                        id="ai-h"
+                        type="number"
+                        step="0.5"
+                        value={keepOriginalPdfSize ? "" : heightMm}
+                        disabled={keepOriginalPdfSize}
+                        onChange={(e) => setHeightMm(e.target.value)}
+                        placeholder={keepOriginalPdfSize ? "Asl PDF" : "40"}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="ai-basename">Fayl nomi</Label>
+                      <Input
+                        id="ai-basename"
+                        value={outputBasename}
+                        onChange={(e) => setOutputBasename(e.target.value)}
+                        placeholder="design"
+                      />
+                    </div>
                   </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="ai-h">Balandlik (mm)</Label>
-                    <Input
-                      id="ai-h"
-                      type="number"
-                      step="0.5"
-                      value={heightMm}
-                      onChange={(e) => setHeightMm(e.target.value)}
-                      placeholder="40"
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground select-none">
+                    <input
+                      type="checkbox"
+                      checked={keepOriginalPdfSize}
+                      onChange={(e) => setKeepOriginalPdfSize(e.target.checked)}
+                      className="size-3.5 accent-primary"
                     />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="ai-basename">Fayl nomi</Label>
-                    <Input
-                      id="ai-basename"
-                      value={outputBasename}
-                      onChange={(e) => setOutputBasename(e.target.value)}
-                      placeholder="design"
-                    />
-                  </div>
+                    <span>
+                      Asl PDF o'lchamini va sahifalarini saqlash (kenglik/balandlikni majburlamaslik)
+                    </span>
+                  </label>
                 </div>
 
                 {/* Skills Selection */}
@@ -1209,8 +1268,13 @@ export function AiDesignTab({
                     <CardHeader className="pb-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
-                          <CardTitle className="text-base">
+                          <CardTitle className="flex items-center gap-2 text-base">
                             Tayyor Dizayn Fayllari
+                            {resultPdfFiles.length > 1 && (
+                              <Badge variant="secondary" className="text-xs">
+                                {resultPdfFiles.length} ta PDF
+                              </Badge>
+                            )}
                           </CardTitle>
                           <CardDescription>
                             Job: <code>{result.job_id}</code> • Vaqt:{" "}
@@ -1239,7 +1303,7 @@ export function AiDesignTab({
                             </Button>
                           )}
 
-                          {result.pdf_file && (
+                          {selectedPdfFile && (
                             <Button
                               size="sm"
                               variant="secondary"
@@ -1249,14 +1313,14 @@ export function AiDesignTab({
                                 <a
                                   href={jobFileUrl(
                                     result.job_id,
-                                    result.pdf_file
+                                    selectedPdfFile
                                   )}
-                                  download={result.pdf_file}
+                                  download={selectedPdfFile}
                                 />
                               }
                             >
                               <FileText className="size-3.5" />
-                              {result.pdf_file} (.pdf)
+                              {selectedPdfFile}
                             </Button>
                           )}
 
@@ -1277,7 +1341,7 @@ export function AiDesignTab({
                               }
                             >
                               <FolderArchive className="size-3.5" />
-                              ZIP
+                              Hammasi (ZIP)
                             </Button>
                           )}
                         </div>
@@ -1285,6 +1349,30 @@ export function AiDesignTab({
                     </CardHeader>
 
                     <CardContent className="space-y-4">
+                      {/* Multi-PDF selector bar for batch vectorization */}
+                      {resultPdfFiles.length > 1 && (
+                        <div className="space-y-1.5 rounded-lg border bg-muted/25 p-2.5">
+                          <Label className="text-xs text-muted-foreground">
+                            Natija PDF fayllari ({resultPdfFiles.length} ta) — ko'rish yoki montajga yuborish uchun tanlang:
+                          </Label>
+                          <div className="flex flex-wrap gap-1.5">
+                            {resultPdfFiles.map((pf) => (
+                              <Button
+                                key={pf}
+                                type="button"
+                                size="sm"
+                                variant={pf === selectedPdfFile ? "default" : "outline"}
+                                className="h-7 gap-1.5 px-2.5 font-mono text-xs"
+                                onClick={() => setActivePdfFile(pf)}
+                              >
+                                <FileText className="size-3" />
+                                {pf}
+                              </Button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
                       {/* Action buttons: Open in VectorCraft Web, Save to Assets, Send to Montaj */}
                       <div className="flex flex-wrap items-center gap-2">
                         {result.vectorcraft_file && (
@@ -1343,7 +1431,7 @@ export function AiDesignTab({
                           </Button>
                         )}
 
-                        {result.pdf_file && (
+                        {selectedPdfFile && (
                           <>
                             <Button
                               size="sm"
@@ -1352,9 +1440,9 @@ export function AiDesignTab({
                               onClick={() =>
                                 onSendToLabelImp({
                                   job_id: result.job_id,
-                                  filename: result.pdf_file!,
+                                  filename: selectedPdfFile,
                                   total_labels: 1,
-                                  source_label: `VectorCraft AI (${result.pdf_file})`,
+                                  source_label: `VectorCraft AI (${selectedPdfFile})`,
                                 })
                               }
                             >
@@ -1369,24 +1457,32 @@ export function AiDesignTab({
                               onClick={() =>
                                 onSendToPrintImp({
                                   job_id: result.job_id,
-                                  front_filenames: [result.pdf_file!],
+                                  front_filenames:
+                                    resultPdfFiles.length > 1
+                                      ? resultPdfFiles
+                                      : [selectedPdfFile],
                                   trim_w_mm: result.width_mm ?? null,
                                   trim_h_mm: result.height_mm ?? null,
-                                  source_label: `VectorCraft AI (${result.pdf_file})`,
+                                  source_label:
+                                    resultPdfFiles.length > 1
+                                      ? `VectorCraft AI (${resultPdfFiles.length} ta PDF)`
+                                      : `VectorCraft AI (${selectedPdfFile})`,
                                 })
                               }
                             >
                               <LayoutGrid className="size-3.5" />
-                              Varaq Montajiga
+                              {resultPdfFiles.length > 1
+                                ? `Varaq Montajiga (${resultPdfFiles.length} ta)`
+                                : "Varaq Montajiga"}
                             </Button>
                           </>
                         )}
                       </div>
 
-                      {result.pdf_file && (
+                      {selectedPdfFile && (
                         <CorelExportBar
                           jobId={result.job_id}
-                          filename={result.pdf_file}
+                          filename={selectedPdfFile}
                           version={corel.version}
                           onVersionChange={corel.setVersion}
                           askOnRun={corel.askOnRun}
@@ -1400,13 +1496,27 @@ export function AiDesignTab({
                           {result.output_files.map((f) => (
                             <Badge
                               key={f.filename}
-                              variant="secondary"
+                              variant={
+                                f.filename === selectedPdfFile
+                                  ? "default"
+                                  : "secondary"
+                              }
                               className="gap-1.5 py-1"
                             >
-                              <span className="font-mono text-xs">
-                                {f.filename}
-                              </span>
-                              <span className="text-[10px] text-muted-foreground">
+                              {f.ext === ".pdf" ? (
+                                <button
+                                  type="button"
+                                  className="font-mono text-xs hover:underline"
+                                  onClick={() => setActivePdfFile(f.filename)}
+                                >
+                                  {f.filename}
+                                </button>
+                              ) : (
+                                <span className="font-mono text-xs">
+                                  {f.filename}
+                                </span>
+                              )}
+                              <span className="text-[10px] opacity-75">
                                 ({f.size_kb} KB)
                               </span>
                               <a
@@ -1424,12 +1534,13 @@ export function AiDesignTab({
                   </Card>
 
                   {/* PDF Interactive Preview */}
-                  {result.pdf_file && (
+                  {selectedPdfFile && (
                     <PdfPreview
-                      src={jobFileUrl(result.job_id, result.pdf_file, true)}
-                      title={result.pdf_file}
-                      downloadUrl={jobFileUrl(result.job_id, result.pdf_file)}
-                      downloadFilename={result.pdf_file}
+                      key={selectedPdfFile}
+                      src={jobFileUrl(result.job_id, selectedPdfFile, true)}
+                      title={selectedPdfFile}
+                      downloadUrl={jobFileUrl(result.job_id, selectedPdfFile)}
+                      downloadFilename={selectedPdfFile}
                       iframeClassName="h-[480px]"
                     />
                   )}

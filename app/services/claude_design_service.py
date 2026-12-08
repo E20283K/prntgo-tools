@@ -63,9 +63,12 @@ Sizning asosiy vazifangiz — foydalanuvchi so'roviga asosan `.claude/skills/` i
 - `.mcp.json` — `vectorcraft` MCP serveri (`vectorcraft-cli mcp --headless`).
 
 ## Majburiy Natija Qoidasi
-Har bir dizayn buyurtmasi yakunida natijani `outputs/` papkasiga **ikkita formatda** saqlashingiz SHART:
-1. **`.vectorcraft`** — VectorCraft'ning standart tahrirlanadigan fayli (`save_file` yoki `export` tool orqali `format: "vectorcraft"`).
-2. **`.pdf`** — Bosmaga tayyor vektorli PDF fayl (`export` tool orqali `format: "pdf"` yoki `vectorcraft-cli run --in <file>.vectorcraft --export <file>.pdf`).
+Har bir dizayn buyurtmasi yakunida natijani `outputs/` papkasiga saqlashingiz SHART:
+1. **Noldan yaratilgan dizaynlar (VectorCraft MCP):** Ikkala formatda saqlang:
+   - **`.vectorcraft`** — VectorCraft'ning standart tahrirlanadigan fayli (`save_file` yoki `export` tool orqali `format: "vectorcraft"`).
+   - **`.pdf`** — Bosmaga tayyor vektorli PDF fayl (`export` tool orqali `format: "pdf"` yoki `vectorcraft-cli run --in <file>.vectorcraft --export <file>.pdf`).
+2. **Aralash (vektor+rastr) yoki ko'p sahifali PDF fayllarni 100% vektorga o'tkazish (`pdf-vector-rebuilder` skilli):**
+   - `PyMuPDF` + `pdf-vector-rebuilder` skriptlari orqali asl sahifa o'lchami va sahifalar sonini buzmasdan to'g'ridan-to'g'ri 100% CMYK vektor **`.pdf`** faylni `outputs/<nomi>.pdf` (yoki belgilangan `target_pdf_path`) ga yozishingiz mumkin. Backend preview va `.vectorcraft` nusxasini avtomatik tayyorlaydi.
 
 ## O'lcham va Birliklar
 - VectorCraft koordinatalari **points (pt)** da ishlaydi (`1 mm = 2.83464567 pt`, `72 pt = 25.4 mm`).
@@ -74,6 +77,8 @@ Har bir dizayn buyurtmasi yakunida natijani `outputs/` papkasiga **ikkita format
 ## Skillar va Fayllarni Boshqarish Huquqi
 - Siz `.claude/skills/<skill-nomi>/SKILL.md` ichidagi barcha skillarni o'qish, tahrirlash (`Edit`/`Write`) va foydalanuvchi so'raganda yangi skilllar yaratish hamda `assets/` papkasiga qayta ishlatiladigan shablon/fayllarni saqlash bo'yicha to'liq huquqqa egasiz.
 """
+
+WORKSPACE_SEED_VERSION = "3"
 
 DEFAULT_CLAUDE_SETTINGS: Dict[str, Any] = {
     "permissions": {
@@ -86,6 +91,7 @@ DEFAULT_CLAUDE_SETTINGS: Dict[str, Any] = {
             "Grep",
             "LS",
             "Bash",
+            "Skill",
             "mcp__vectorcraft__*",
         ],
         "defaultMode": "acceptEdits",
@@ -173,12 +179,48 @@ def _strip_ansi(text: str) -> str:
     return ANSI_ESCAPE_RE.sub("", text)
 
 
+def _merge_claude_settings(settings_file: Path) -> None:
+    """Seed or non-destructively merge required permission entries into settings.json."""
+    if not settings_file.is_file():
+        settings_file.write_text(
+            json.dumps(DEFAULT_CLAUDE_SETTINGS, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        return
+    try:
+        current = json.loads(settings_file.read_text(encoding="utf-8"))
+        if not isinstance(current, dict):
+            return
+        perms = current.setdefault("permissions", {})
+        if isinstance(perms, dict):
+            allow = perms.setdefault("allow", [])
+            if isinstance(allow, list):
+                changed = False
+                for entry in DEFAULT_CLAUDE_SETTINGS["permissions"]["allow"]:
+                    if entry not in allow:
+                        allow.append(entry)
+                        changed = True
+                if changed:
+                    settings_file.write_text(
+                        json.dumps(current, indent=2, ensure_ascii=False),
+                        encoding="utf-8",
+                    )
+    except Exception:
+        pass
+
+
 def ensure_claude_workspace() -> None:
-    """Seed default .mcp.json, CLAUDE.md, and built-in skills if missing."""
+    """Seed default .mcp.json, CLAUDE.md, and built-in skills; sync upgrades safely on persistent volumes."""
     CLAUDE_HOME_DIR.mkdir(parents=True, exist_ok=True)
     CLAUDE_WORKSPACE_DIR.mkdir(parents=True, exist_ok=True)
     CLAUDE_SKILLS_DIR.mkdir(parents=True, exist_ok=True)
     CLAUDE_ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+    CLAUDE_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    CLAUDE_OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
+
+    version_marker = CLAUDE_WORKSPACE_DIR / ".workspace_seed_version"
+    current_seed_ver = version_marker.read_text(encoding="utf-8").strip() if version_marker.is_file() else ""
+    needs_upgrade = current_seed_ver != WORKSPACE_SEED_VERSION
 
     if not CLAUDE_MCP_CONFIG_PATH.is_file():
         CLAUDE_MCP_CONFIG_PATH.write_text(
@@ -188,16 +230,15 @@ def ensure_claude_workspace() -> None:
 
     if not CLAUDE_MD_PATH.is_file():
         CLAUDE_MD_PATH.write_text(DEFAULT_CLAUDE_MD.strip() + "\n", encoding="utf-8")
+    elif needs_upgrade:
+        existing_md = CLAUDE_MD_PATH.read_text(encoding="utf-8", errors="ignore")
+        if "pdf-vector-rebuilder" not in existing_md:
+            CLAUDE_MD_PATH.write_text(DEFAULT_CLAUDE_MD.strip() + "\n", encoding="utf-8")
 
-    # Seed .claude/settings.json for automatic permissions on skills, files, and VectorCraft MCP
+    # Seed or merge .claude/settings.json for automatic permissions on skills, files, and VectorCraft MCP
     for settings_dir in (CLAUDE_WORKSPACE_DIR / ".claude", CLAUDE_HOME_DIR / ".claude"):
         settings_dir.mkdir(parents=True, exist_ok=True)
-        settings_file = settings_dir / "settings.json"
-        if not settings_file.is_file():
-            settings_file.write_text(
-                json.dumps(DEFAULT_CLAUDE_SETTINGS, indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
+        _merge_claude_settings(settings_dir / "settings.json")
 
     # Seed built-in text skills individually if missing
     vc_dir = CLAUDE_SKILLS_DIR / "vectorcraft-master"
@@ -210,7 +251,8 @@ def ensure_claude_workspace() -> None:
         lbl_dir.mkdir(parents=True, exist_ok=True)
         (lbl_dir / "SKILL.md").write_text(DEFAULT_SKILL_PRINT_LABEL.strip() + "\n", encoding="utf-8")
 
-    # Seed bundled directory skills from data_seed/default_skills or data/default_skills (e.g. vector-asset-sourcing)
+    # Seed bundled directory skills from data_seed/default_skills or data/default_skills
+    # (e.g. vector-asset-sourcing, pdf-vector-rebuilder)
     for seed_root in (BASE_DIR / "data_seed" / "default_skills", BASE_DIR / "data" / "default_skills"):
         if not seed_root.is_dir():
             continue
@@ -218,8 +260,14 @@ def ensure_claude_workspace() -> None:
             if not src_skill_dir.is_dir():
                 continue
             dest_skill_dir = CLAUDE_SKILLS_DIR / src_skill_dir.name
-            if not (dest_skill_dir / "SKILL.md").is_file():
+            if not (dest_skill_dir / "SKILL.md").is_file() or needs_upgrade:
                 shutil.copytree(src_skill_dir, dest_skill_dir, dirs_exist_ok=True)
+
+    if needs_upgrade:
+        try:
+            version_marker.write_text(WORKSPACE_SEED_VERSION + "\n", encoding="utf-8")
+        except Exception:
+            pass
 
 
 # Initialize workspace on module load
@@ -1132,10 +1180,13 @@ def _collect_job_outputs_payload(job_id: str, out_dir: Path) -> Dict[str, Any]:
         zip_path = bundle_job_outputs_zip(job_id, [f["filename"] for f in output_files])
         zip_name = zip_path.name
 
+    pdf_files_list = [f["filename"] for f in output_files if f["ext"] == ".pdf"]
+
     return {
         "output_files": output_files,
         "vectorcraft_file": vectorcraft_file,
         "pdf_file": pdf_file,
+        "pdf_files": pdf_files_list,
         "svg_file": svg_file,
         "preview_file": preview_file,
         "zip_file": zip_name,
@@ -1488,6 +1539,24 @@ def run_ai_design_job(
         f"\n## Foydalanuvchi Topshirig'i:\n{clean_prompt}",
     ]
 
+    pdf_inputs = [p for p in saved_inputs if p.suffix.lower() == ".pdf"]
+    has_pdf_input = len(pdf_inputs) > 0
+    is_multi_pdf_batch = len(pdf_inputs) > 1
+
+    batch_pdf_mappings: List[Tuple[Path, Path]] = []
+    if is_multi_pdf_batch:
+        used_names: set[str] = set()
+        for idx_p, inp in enumerate(pdf_inputs, start=1):
+            raw_stem = re.sub(r"^\d+_", "", inp.stem) or inp.stem
+            safe_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", raw_stem).strip("_") or f"file_{idx_p}"
+            cand = f"{safe_stem}_vector.pdf"
+            n = 2
+            while cand.lower() in used_names:
+                cand = f"{safe_stem}_{n}_vector.pdf"
+                n += 1
+            used_names.add(cand.lower())
+            batch_pdf_mappings.append((inp.resolve(), (out_dir / cand).resolve()))
+
     if width_mm and height_mm and width_mm > 0 and height_mm > 0:
         w_pt = round(width_mm * PT_PER_MM, 4)
         h_pt = round(height_mm * PT_PER_MM, 4)
@@ -1496,6 +1565,12 @@ def run_ai_design_job(
             f"- Kenglik (Width): **{width_mm} mm** (`{w_pt} pt`)\n"
             f"- Balandlik (Height): **{height_mm} mm** (`{h_pt} pt`)\n"
             f"VectorCraft'da yangi hujjat yaratishda `run_command` -> `file.new` ga aynan `{{\"width\": {w_pt}, \"height\": {h_pt}}}` bering."
+        )
+    elif has_pdf_input:
+        prompt_sections.append(
+            "\n## Asl PDF O'lchami va Sahifalarini Saqlash (MAJBURIY):\n"
+            "Foydalanuvchi maxsus kenglik/balandlik kiritmagan va `.pdf` fayl biriktirgan.\n"
+            "Har bir kiruvchi PDF ning **aniq asl sahifa sonini, MediaBox/CropBox o'lchamini va elementlar joylashuvini** 100% saqlab qoling (`pdf-vector-rebuilder` skillidagi `inspect_pdf.py` va `verify_pdf.py` dan foydalaning)."
         )
 
     if skill_slugs:
@@ -1528,17 +1603,38 @@ def run_ai_design_job(
         prompt_sections.append(
             "\n## Foydalanuvchi Yuklagan Kiruvchi (Input) Fayllar:\n"
             "- Agar kiruvchi fayl rasm (`.jpg`, `.jpeg`, `.png`, `.webp`) bo'lsa, uni avval `Read` tool orqali ko'rib, barcha matn, rang, shakl va joylashuvini tahlil qiling.\n"
-            "- Agar kiruvchi fayl `.vectorcraft`, `.pdf` yoki `.svg` bo'lsa, uni VectorCraft MCP `open_file` orqali ochib tahrirlashingiz yoki namuna sifatida ko'rishingiz mumkin:\n"
+            "- Agar kiruvchi fayl `.pdf` bo'lsa va uni tahlil qilib to'liq vektorga o'tkazish / qayta yig'ish kerak bo'lsa, **`pdf-vector-rebuilder`** skilli bo'yicha `inspect_pdf.py` -> in-place PyMuPDF CMYK K100 vektor almashtirish -> `verify_pdf.py` ketma-ketligini bajaring.\n"
+            "- Agar kiruvchi fayl `.vectorcraft` yoki `.svg` bo'lsa, uni VectorCraft MCP `open_file` orqali ochib tahrirlashingiz mumkin:\n"
             + "\n".join(in_lines)
         )
 
-    prompt_sections.append(
-        f"\n## MAJBURIY CHIQISH FAYLLARI (Outputs):\n"
-        f"Dizayn tayyor bo'lgach, uni VectorCraft MCP orqali quyidagi IKKALA manzilga aniq saqlang:\n"
-        f"1. VectorCraft standart fayli: `{target_vc_path}` (`save_file` -> `{{\"path\": \"{target_vc_path}\", \"preview\": true}}`)\n"
-        f"2. Bosma PDF fayli: `{target_pdf_path}` (`export` -> `{{\"path\": \"{target_pdf_path}\", \"format\": \"pdf\"}}`)\n"
-        f"Barcha fayllar `{out_dir.resolve()}` papkasi ichida bo'lishi shart. Yakunda bajargan ishlaringiz haqida o'zbek tilida qisqa va tushunarli hisobot yozing."
-    )
+    if is_multi_pdf_batch:
+        mapping_lines = [f"  - `{inp}` -> `{outp}`" for inp, outp in batch_pdf_mappings]
+        prompt_sections.append(
+            f"\n## MAJBURIY CHIQISH FAYLLARI — KO'P FAYLLI BATCH REJIMI ({len(batch_pdf_mappings)} ta PDF):\n"
+            f"Foydalanuvchi **{len(batch_pdf_mappings)} ta PDF fayl** yuklagan. Har birini **alohida-alohida** 100% CMYK K100 vektorli PDF qilib, quyidagi mos manzillarga saqlang (fayllarni bittaga birlashtirmang):\n"
+            + "\n".join(mapping_lines)
+            + f"\n- **Konsistensiya qoidasi:** Agar fayllar bir xil brend/kolleksiyaga tegishli bo'lsa, umumiy logotipni **BIR MARTA** trace qiling va barcha PDF larda aynan bir xil `ginetex` SVG belgilar, CMYK K100 rang va `ean13_k100.py` uslubidan foydalaning.\n"
+            f"- Har bir chiqish PDF ni `verify_pdf.py` bilan tekshiring (`0` ta rastr, asl sahifa soni va o'lchami aniq).\n"
+            f"- Barcha yakuniy fayllar `{out_dir.resolve()}` papkasi ichida bo'lishi shart. Yakunda har bir fayl bo'yicha o'zbek tilida qisqa hisobot yozing."
+        )
+    elif has_pdf_input:
+        prompt_sections.append(
+            f"\n## MAJBURIY CHIQISH FAYLLARI (Outputs):\n"
+            f"- Agar `pdf-vector-rebuilder` (PyMuPDF in-place / programmatik vektor yig'ish) usulini qo'llasangiz, 100% vektorli yakuniy PDF faylni to'g'ridan-to'g'ri `{target_pdf_path}` manziliga saqlang (backend preview va `.vectorcraft` nusxasini avtomatik tayyorlaydi).\n"
+            f"- Agar VectorCraft MCP orqali ishlasangiz, quyidagi ikkala manzilga saqlang:\n"
+            f"  1. `{target_vc_path}` (`save_file` -> `{{\"path\": \"{target_vc_path}\", \"preview\": true}}`)\n"
+            f"  2. `{target_pdf_path}` (`export` -> `{{\"path\": \"{target_pdf_path}\", \"format\": \"pdf\"}}`)\n"
+            f"Barcha yakuniy fayllar `{out_dir.resolve()}` papkasi ichida bo'lishi shart. Yakunda bajargan ishlaringiz va `verify_pdf.py` natijasi haqida o'zbek tilida qisqa hisobot yozing."
+        )
+    else:
+        prompt_sections.append(
+            f"\n## MAJBURIY CHIQISH FAYLLARI (Outputs):\n"
+            f"Dizayn tayyor bo'lgach, uni VectorCraft MCP orqali quyidagi IKKALA manzilga aniq saqlang:\n"
+            f"1. VectorCraft standart fayli: `{target_vc_path}` (`save_file` -> `{{\"path\": \"{target_vc_path}\", \"preview\": true}}`)\n"
+            f"2. Bosma PDF fayli: `{target_pdf_path}` (`export` -> `{{\"path\": \"{target_pdf_path}\", \"format\": \"pdf\"}}`)\n"
+            f"Barcha fayllar `{out_dir.resolve()}` papkasi ichida bo'lishi shart. Yakunda bajargan ishlaringiz haqida o'zbek tilida qisqa va tushunarli hisobot yozing."
+        )
 
     full_prompt = "\n".join(prompt_sections)
 
@@ -1549,7 +1645,7 @@ def run_ai_design_job(
         "--mcp-config",
         str(CLAUDE_MCP_CONFIG_PATH),
         "--allowedTools",
-        "mcp__vectorcraft__*,Read,Write,Edit,Glob,Grep,Bash",
+        "mcp__vectorcraft__*,Read,Write,Edit,Glob,Grep,Bash,Skill",
         "--output-format",
         "stream-json",
         "--verbose",

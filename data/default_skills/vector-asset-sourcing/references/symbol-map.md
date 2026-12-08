@@ -68,6 +68,7 @@ so render each icon once before relying on its name.
 3. Recolour each motif to the design palette after placing. Mixed sources then still look like one system.
 
 ## Barcodes / QR codes
-Don't search for these. Generate them from the real data, because a barcode picture from the web would scan as somebody
-else's product. If VectorCraft has no generator, leave a clearly marked placeholder box of the correct
-size (EAN-13 nominal 37.29 × 25.93 mm, min 80 % = 29.83 × 20.74 mm) and tell the user.
+Don't search for these and NEVER image-trace them (tracing distorts bar widths and breaks barcode scanners).
+Generate exact GS1 CMYK K100 vector EAN-13 barcodes from the real 12/13-digit number using the bundled script in `pdf-vector-rebuilder`:
+`python .claude/skills/pdf-vector-rebuilder/scripts/ean13_k100.py <13-digits> --out <file>.pdf [--rotate 0|90|180|270]` (or import `draw_ean13_k100` in PyMuPDF).
+Only leave a clearly marked placeholder box (EAN-13 nominal 37.29 × 25.93 mm, min 80 % = 29.83 × 20.74 mm) if the user hasn't supplied the real barcode number yet.
