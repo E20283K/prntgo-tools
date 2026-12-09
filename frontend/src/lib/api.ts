@@ -57,6 +57,98 @@ export interface PrintHandoff {
   source_label?: string
 }
 
+export type AnchorPoint =
+  | "top-left"
+  | "top-center"
+  | "top-right"
+  | "middle-left"
+  | "center"
+  | "middle-right"
+  | "bottom-left"
+  | "bottom-center"
+  | "bottom-right"
+
+export type ResizerMode = "exact" | "delta"
+export type ResizerBorderMode = "auto" | "always" | "none"
+export type ResizerStitchStyle = "dashed" | "ticks"
+
+export interface ResizerHandoff {
+  job_id: string
+  filenames: string[]
+  source_label?: string
+}
+
+export interface ResizerSourceFileMeta {
+  file_index: number
+  orig_filename: string
+  stored_filename: string
+  page_count: number
+}
+
+export interface ResizerInspectItem {
+  id: string
+  index: number
+  file_index: number
+  filename: string
+  stored_filename: string
+  page_index: number
+  page_number: number
+  total_pages_in_file: number
+  label: string
+  width_mm: number
+  height_mm: number
+  has_outer_border: boolean
+  border_color_hex?: string | null
+  border_width_mm: number
+  has_background_fill: boolean
+  background_fill_hex?: string | null
+  content_bbox_mm?: [number, number, number, number] | null
+  preview_file: string
+  preview_px: [number, number]
+}
+
+export interface ResizerInspectResponse {
+  source_job_id: string
+  tool: string
+  files_count: number
+  total_pages: number
+  source_files: ResizerSourceFileMeta[]
+  items: ResizerInspectItem[]
+}
+
+export interface ResizerOutputItem {
+  index: number
+  id: string
+  label: string
+  source_filename: string
+  page_index: number
+  orig_width_mm: number
+  orig_height_mm: number
+  width_mm: number
+  height_mm: number
+  pad_left_mm: number
+  pad_right_mm: number
+  pad_top_mm: number
+  pad_bottom_mm: number
+  anchor: AnchorPoint
+  filename: string
+  thumb_file: string
+  size_kb: number
+}
+
+export interface ResizerRunResponse {
+  job_id: string
+  tool: string
+  source_job_id: string
+  items_count: number
+  items: ResizerOutputItem[]
+  output_files: ExtractorOutputFileItem[]
+  resized_files: string[]
+  combined_file?: string | null
+  primary_file: string
+  zip_file?: string | null
+}
+
 export interface ExtractorHoleInfo {
   center_x_mm: number
   center_y_mm: number

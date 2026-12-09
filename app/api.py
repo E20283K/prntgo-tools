@@ -51,6 +51,7 @@ from app.services import (
     extractor_service,
     label_imp_service,
     print_imp_service,
+    resizer_service,
     sela_service,
 )
 
@@ -905,6 +906,70 @@ async def extractor_run(body: ExtractorRunRequest) -> Dict[str, Any]:
             remove_hole=body.remove_hole,
             bleed_mm=body.bleed_mm,
             rotation_deg=body.rotation_deg,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+# ---------------------------------------------------------------------------
+# 4B. LABEL FRAME RESIZER & SEWING ALLOWANCE ENDPOINTS
+# ---------------------------------------------------------------------------
+class ResizerRunRequest(BaseModel):
+    source_job_id: str
+    items: List[Dict[str, Any]]
+    mode: str = "exact"
+    target_w_mm: Optional[float] = None
+    target_h_mm: Optional[float] = None
+    delta_w_mm: float = 0.0
+    delta_h_mm: float = 0.0
+    anchor: str = "bottom-center"
+    border_mode: str = "auto"
+    border_width_mm: Optional[float] = None
+    extend_background: bool = True
+    stitch_mark_enabled: bool = False
+    stitch_mark_style: str = "dashed"
+
+
+@app.post("/api/resizer/inspect", dependencies=[Depends(require_auth)])
+async def resizer_inspect(
+    files: Optional[List[UploadFile]] = File(None),
+    from_job_id: Optional[str] = Form(None),
+    from_filenames_json: Optional[str] = Form(None),
+) -> Dict[str, Any]:
+    try:
+        uploaded: List[tuple[str, bytes]] = []
+        for f in (files or []):
+            if f.filename:
+                uploaded.append((f.filename, await f.read()))
+        handoff_names = json.loads(from_filenames_json) if from_filenames_json else None
+        return await asyncio.to_thread(
+            resizer_service.inspect_pdfs_for_resize,
+            uploaded_files=uploaded,
+            from_job_id=from_job_id or None,
+            from_filenames=handoff_names,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/resizer/run", dependencies=[Depends(require_auth)])
+async def resizer_run(body: ResizerRunRequest) -> Dict[str, Any]:
+    try:
+        return await asyncio.to_thread(
+            resizer_service.run_resize_job,
+            source_job_id=body.source_job_id,
+            items=body.items,
+            mode=body.mode,
+            target_w_mm=body.target_w_mm,
+            target_h_mm=body.target_h_mm,
+            delta_w_mm=body.delta_w_mm,
+            delta_h_mm=body.delta_h_mm,
+            anchor=body.anchor,
+            border_mode=body.border_mode,
+            border_width_mm=body.border_width_mm,
+            extend_background=body.extend_background,
+            stitch_mark_enabled=body.stitch_mark_enabled,
+            stitch_mark_style=body.stitch_mark_style,
         )
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))

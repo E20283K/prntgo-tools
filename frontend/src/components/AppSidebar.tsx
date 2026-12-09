@@ -1,6 +1,7 @@
 import {
   Cog,
   Cylinder,
+  Expand,
   LayoutGrid,
   LogOut,
   PenTool,
@@ -29,6 +30,7 @@ import {
 export type TabKey =
   | "sela"
   | "extractor"
+  | "resizer"
   | "label-imp"
   | "print-imp"
   | "ai-design"
@@ -103,6 +105,16 @@ export function AppSidebar({
                 >
                   <Scissors />
                   <span>Dizayn Ajratish</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  isActive={activeTab === "resizer"}
+                  tooltip="Ramka O'lchami"
+                  onClick={() => onSelectTab("resizer")}
+                >
+                  <Expand />
+                  <span>Ramka O'lchami</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>

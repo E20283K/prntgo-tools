@@ -7,6 +7,7 @@ import {
   Crosshair,
   Cylinder,
   Download,
+  Expand,
   FileSearch,
   LayoutGrid,
   Loader2,
@@ -54,9 +55,11 @@ import {
   type ExtractorRunResponse,
   type LabelHandoff,
   type PrintHandoff,
+  type ResizerHandoff,
 } from "@/lib/api"
 
 interface ExtractorTabProps {
+  onSendToResizer: (handoff: ResizerHandoff) => void
   onSendToLabelImp: (handoff: LabelHandoff) => void
   onSendToPrintImp: (handoff: PrintHandoff) => void
 }
@@ -66,6 +69,7 @@ interface EditableCandidate extends ExtractorCandidate {
 }
 
 export function ExtractorTab({
+  onSendToResizer,
   onSendToLabelImp,
   onSendToPrintImp,
 }: ExtractorTabProps) {
@@ -1347,6 +1351,25 @@ export function ExtractorTab({
             <CardAction className="flex flex-wrap items-center gap-2">
               <Button
                 variant="default"
+                size="sm"
+                onClick={() => {
+                  const filesToResize =
+                    result.design_files.length > 0
+                      ? result.design_files
+                      : [result.primary_design_file]
+                  onSendToResizer({
+                    job_id: result.job_id,
+                    filenames: filesToResize,
+                    source_label: `${result.source_filename} (${filesToResize.length} ta dizayn)`,
+                  })
+                }}
+              >
+                <Expand />
+                <span>Ramka O'lchamiga Yuborish →</span>
+              </Button>
+
+              <Button
+                variant="secondary"
                 size="sm"
                 onClick={() => {
                   const firstDesign =

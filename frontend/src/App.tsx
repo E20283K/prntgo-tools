@@ -9,6 +9,7 @@ import { LabelImpTab } from "@/components/LabelImpTab"
 import { LoginDialog } from "@/components/LoginDialog"
 import { ModeToggle } from "@/components/ModeToggle"
 import { PrintImpTab } from "@/components/PrintImpTab"
+import { ResizerTab } from "@/components/ResizerTab"
 import { SelaTab } from "@/components/SelaTab"
 import { VectorCraftTab } from "@/components/VectorCraftTab"
 import { Separator } from "@/components/ui/separator"
@@ -24,12 +25,14 @@ import {
   type AuthStatusResponse,
   type LabelHandoff,
   type PrintHandoff,
+  type ResizerHandoff,
   type VectorCraftHandoff,
 } from "@/lib/api"
 
 const TAB_TITLES: Record<TabKey, string> = {
   sela: "Sela Etiketka",
   extractor: "Dizayn va Pichoq Ajratish",
+  resizer: "Ramka O'lchami",
   "label-imp": "Val Montaji",
   "print-imp": "Varaq Montaji",
   "ai-design": "AI Dizayn & Skills (Claude Code + VectorCraft MCP)",
@@ -44,6 +47,9 @@ export default function App() {
   const [authChecked, setAuthChecked] = useState(false)
   const [labelHandoff, setLabelHandoff] = useState<LabelHandoff | null>(null)
   const [printHandoff, setPrintHandoff] = useState<PrintHandoff | null>(null)
+  const [resizerHandoff, setResizerHandoff] = useState<ResizerHandoff | null>(
+    null
+  )
   const [vectorCraftHandoff, setVectorCraftHandoff] =
     useState<VectorCraftHandoff | null>(null)
 
@@ -80,6 +86,11 @@ export default function App() {
     setActiveTab("print-imp")
   }
 
+  function handleSendToResizer(handoff: ResizerHandoff) {
+    setResizerHandoff(handoff)
+    setActiveTab("resizer")
+  }
+
   function handleOpenInVectorCraft(handoff: VectorCraftHandoff) {
     setVectorCraftHandoff(handoff)
     setActiveTab("vectorcraft")
@@ -114,6 +125,7 @@ export default function App() {
               className={`mx-auto w-full flex-1 p-4 md:p-6 ${
                 activeTab === "label-imp" ||
                 activeTab === "extractor" ||
+                activeTab === "resizer" ||
                 activeTab === "ai-design" ||
                 activeTab === "vectorcraft"
                   ? "max-w-[1800px]"
@@ -129,6 +141,16 @@ export default function App() {
 
               <div className={activeTab === "extractor" ? "block" : "hidden"}>
                 <ExtractorTab
+                  onSendToResizer={handleSendToResizer}
+                  onSendToLabelImp={handleSendToLabelImp}
+                  onSendToPrintImp={handleSendToPrintImp}
+                />
+              </div>
+
+              <div className={activeTab === "resizer" ? "block" : "hidden"}>
+                <ResizerTab
+                  handoff={resizerHandoff}
+                  onClearHandoff={() => setResizerHandoff(null)}
                   onSendToLabelImp={handleSendToLabelImp}
                   onSendToPrintImp={handleSendToPrintImp}
                 />
