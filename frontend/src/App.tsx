@@ -4,13 +4,16 @@ import { ThemeProvider } from "next-themes"
 import { AiDesignTab } from "@/components/AiDesignTab"
 import { AppSidebar, type TabKey } from "@/components/AppSidebar"
 import { ExtractorTab } from "@/components/ExtractorTab"
+import { FolderTab } from "@/components/FolderTab"
 import { GearsTab } from "@/components/GearsTab"
 import { LabelImpTab } from "@/components/LabelImpTab"
 import { LoginDialog } from "@/components/LoginDialog"
 import { ModeToggle } from "@/components/ModeToggle"
+import { PdfPrepTab } from "@/components/PdfPrepTab"
 import { PrintImpTab } from "@/components/PrintImpTab"
 import { ResizerTab } from "@/components/ResizerTab"
 import { SelaTab } from "@/components/SelaTab"
+import { VdpTab } from "@/components/VdpTab"
 import { VectorCraftTab } from "@/components/VectorCraftTab"
 import { Separator } from "@/components/ui/separator"
 import {
@@ -23,16 +26,22 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import {
   setUnauthorizedHandler,
   type AuthStatusResponse,
+  type FolderHandoff,
   type LabelHandoff,
+  type PdfPrepHandoff,
   type PrintHandoff,
   type ResizerHandoff,
+  type VdpHandoff,
   type VectorCraftHandoff,
 } from "@/lib/api"
 
 const TAB_TITLES: Record<TabKey, string> = {
   sela: "Sela Etiketka",
+  folder: "Buklama Etiketka (Center-Fold / Loop-Fold)",
   extractor: "Dizayn va Pichoq Ajratish",
   resizer: "Ramka O'lchami",
+  "pdf-prep": "PDF Ustasi (Sahifa + Krivoy)",
+  vdp: "Razmer & Shtrixkod (Universal VDP)",
   "label-imp": "Val Montaji",
   "print-imp": "Varaq Montaji",
   "ai-design": "AI Dizayn & Skills (Claude Code + VectorCraft MCP)",
@@ -50,6 +59,11 @@ export default function App() {
   const [resizerHandoff, setResizerHandoff] = useState<ResizerHandoff | null>(
     null
   )
+  const [folderHandoff, setFolderHandoff] = useState<FolderHandoff | null>(null)
+  const [pdfPrepHandoff, setPdfPrepHandoff] = useState<PdfPrepHandoff | null>(
+    null
+  )
+  const [vdpHandoff, setVdpHandoff] = useState<VdpHandoff | null>(null)
   const [vectorCraftHandoff, setVectorCraftHandoff] =
     useState<VectorCraftHandoff | null>(null)
 
@@ -91,6 +105,21 @@ export default function App() {
     setActiveTab("resizer")
   }
 
+  function handleSendToFolder(handoff: FolderHandoff) {
+    setFolderHandoff(handoff)
+    setActiveTab("folder")
+  }
+
+  function handleSendToPdfPrep(handoff: PdfPrepHandoff) {
+    setPdfPrepHandoff(handoff)
+    setActiveTab("pdf-prep")
+  }
+
+  function handleSendToVdp(handoff: VdpHandoff) {
+    setVdpHandoff(handoff)
+    setActiveTab("vdp")
+  }
+
   function handleOpenInVectorCraft(handoff: VectorCraftHandoff) {
     setVectorCraftHandoff(handoff)
     setActiveTab("vectorcraft")
@@ -126,6 +155,9 @@ export default function App() {
                 activeTab === "label-imp" ||
                 activeTab === "extractor" ||
                 activeTab === "resizer" ||
+                activeTab === "folder" ||
+                activeTab === "pdf-prep" ||
+                activeTab === "vdp" ||
                 activeTab === "ai-design" ||
                 activeTab === "vectorcraft"
                   ? "max-w-[1800px]"
@@ -139,9 +171,22 @@ export default function App() {
                 />
               </div>
 
+              <div className={activeTab === "folder" ? "block" : "hidden"}>
+                <FolderTab
+                  handoff={folderHandoff}
+                  onClearHandoff={() => setFolderHandoff(null)}
+                  onSendToLabelImp={handleSendToLabelImp}
+                  onSendToPrintImp={handleSendToPrintImp}
+                  onSendToPdfPrep={handleSendToPdfPrep}
+                />
+              </div>
+
               <div className={activeTab === "extractor" ? "block" : "hidden"}>
                 <ExtractorTab
                   onSendToResizer={handleSendToResizer}
+                  onSendToFolder={handleSendToFolder}
+                  onSendToPdfPrep={handleSendToPdfPrep}
+                  onSendToVdp={handleSendToVdp}
                   onSendToLabelImp={handleSendToLabelImp}
                   onSendToPrintImp={handleSendToPrintImp}
                 />
@@ -151,8 +196,33 @@ export default function App() {
                 <ResizerTab
                   handoff={resizerHandoff}
                   onClearHandoff={() => setResizerHandoff(null)}
+                  onSendToFolder={handleSendToFolder}
+                  onSendToPdfPrep={handleSendToPdfPrep}
                   onSendToLabelImp={handleSendToLabelImp}
                   onSendToPrintImp={handleSendToPrintImp}
+                />
+              </div>
+
+              <div className={activeTab === "pdf-prep" ? "block" : "hidden"}>
+                <PdfPrepTab
+                  handoff={pdfPrepHandoff}
+                  onClearHandoff={() => setPdfPrepHandoff(null)}
+                  onSendToResizer={handleSendToResizer}
+                  onSendToFolder={handleSendToFolder}
+                  onSendToLabelImp={handleSendToLabelImp}
+                  onSendToPrintImp={handleSendToPrintImp}
+                />
+              </div>
+
+              <div className={activeTab === "vdp" ? "block" : "hidden"}>
+                <VdpTab
+                  handoff={vdpHandoff}
+                  onClearHandoff={() => setVdpHandoff(null)}
+                  onSendToLabelImp={handleSendToLabelImp}
+                  onSendToPrintImp={handleSendToPrintImp}
+                  onSendToResizer={handleSendToResizer}
+                  onSendToFolder={handleSendToFolder}
+                  onSendToPdfPrep={handleSendToPdfPrep}
                 />
               </div>
 

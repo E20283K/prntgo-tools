@@ -382,6 +382,14 @@ export async function apiFetch(
   return res
 }
 
+export async function apiJson<T>(
+  url: string,
+  options: RequestInit = {}
+): Promise<T> {
+  const res = await apiFetch(url, options)
+  return (await res.json()) as T
+}
+
 export function jobFileUrl(
   jobId: string,
   filename: string,
@@ -550,6 +558,299 @@ export interface AiTerminalOutputItem {
 export function terminalOutputFileUrl(filename: string, inline = false): string {
   const base = `/api/ai-design/terminal/outputs/${encodeURIComponent(filename)}`
   return inline ? `${base}?inline=true` : base
+}
+
+// ---------------------------------------------------------------------------
+// Phase 1A: Buklama Etiketka (Folded Label Builder)
+// ---------------------------------------------------------------------------
+export type FoldPreset =
+  | "vertical-bottom-fold"
+  | "vertical-top-fold"
+  | "horizontal-book"
+  | "end-fold"
+
+export type FoldMarkStyle = "dashed" | "ticks" | "none"
+
+export interface FolderHandoff {
+  job_id: string
+  filenames: string[]
+  source_label?: string
+}
+
+export interface FolderInspectPage {
+  id: string
+  index: number
+  file_index: number
+  filename: string
+  stored_filename: string
+  page_index: number
+  page_number: number
+  total_pages_in_file: number
+  label: string
+  width_mm: number
+  height_mm: number
+  has_outer_border: boolean
+  border_color_hex?: string | null
+  border_width_mm: number
+  has_background_fill: boolean
+  background_fill_hex?: string | null
+  preview_file: string
+  preview_px: [number, number]
+}
+
+export interface FolderInspectResponse {
+  source_job_id: string
+  tool: string
+  files_count: number
+  total_pages: number
+  source_files: ResizerSourceFileMeta[]
+  pages: FolderInspectPage[]
+}
+
+export interface FolderOutputItem {
+  index: number
+  label: string
+  front_label: string
+  back_label?: string | null
+  preset: FoldPreset
+  width_mm: number
+  height_mm: number
+  filename: string
+  thumb_file: string
+  size_kb: number
+}
+
+export interface FolderRunResponse {
+  job_id: string
+  tool: string
+  source_job_id: string
+  items_count: number
+  items: FolderOutputItem[]
+  output_files: ExtractorOutputFileItem[]
+  folded_files: string[]
+  combined_file?: string | null
+  primary_file: string
+  zip_file?: string | null
+}
+
+// ---------------------------------------------------------------------------
+// Phase 1B & 1C: PDF Ustasi (Page Organizer & Prepress Fixer)
+// ---------------------------------------------------------------------------
+export interface PdfPrepHandoff {
+  job_id: string
+  filenames: string[]
+  source_label?: string
+  initial_mode?: "organize" | "fix"
+}
+
+export interface GhostscriptInfo {
+  available: boolean
+  path?: string | null
+  version?: string | null
+}
+
+export interface PrepressLowDpiImage {
+  page_number: number
+  width_px: number
+  height_px: number
+  effective_dpi: number
+  filename?: string
+}
+
+export interface PrepressAuditSummary {
+  page_count: number
+  fonts_count: number
+  font_names: string[]
+  rgb_objects_count: number
+  cmyk_objects_count: number
+  gray_objects_count: number
+  spot_color_names: string[]
+  rich_black_count: number
+  hairline_count: number
+  fullpage_clip_count: number
+  low_dpi_images: PrepressLowDpiImage[]
+}
+
+export interface PdfPrepSourceFileMeta extends ResizerSourceFileMeta {
+  size_kb: number
+  audit: PrepressAuditSummary
+}
+
+export interface PdfPrepInspectPage {
+  id: string
+  index: number
+  file_index: number
+  filename: string
+  stored_filename: string
+  page_index: number
+  page_number: number
+  total_pages_in_file: number
+  label: string
+  width_mm: number
+  height_mm: number
+  rotation: number
+  preview_file: string
+  preview_px: [number, number]
+}
+
+export interface PdfPrepInspectResponse {
+  source_job_id: string
+  tool: string
+  files_count: number
+  total_pages: number
+  ghostscript: GhostscriptInfo
+  source_files: PdfPrepSourceFileMeta[]
+  pages: PdfPrepInspectPage[]
+  aggregate_audit: PrepressAuditSummary
+}
+
+export interface PdfPrepOrganizeResponse {
+  job_id: string
+  tool: string
+  source_job_id: string
+  output_mode: "merged" | "split" | "both"
+  total_output_pages: number
+  output_files: ExtractorOutputFileItem[]
+  split_files: string[]
+  combined_file?: string | null
+  primary_file: string
+  zip_file?: string | null
+}
+
+export interface PdfPrepFixAuditTotals {
+  page_count: number
+  fonts_count: number
+  rgb_objects_count: number
+  cmyk_objects_count: number
+  gray_objects_count: number
+  rich_black_count: number
+  hairline_count: number
+  fullpage_clip_count: number
+  low_dpi_count: number
+}
+
+export interface PdfPrepFixResponse {
+  job_id: string
+  tool: string
+  source_job_id: string
+  files_count: number
+  summary_before: PdfPrepFixAuditTotals
+  summary_after: PdfPrepFixAuditTotals
+  actions_applied: string[]
+  output_files: ExtractorOutputFileItem[]
+  fixed_files: string[]
+  combined_file?: string | null
+  primary_file: string
+  zip_file?: string | null
+}
+
+// ---------------------------------------------------------------------------
+// Phase 1D: Universal VDP (Razmer & Shtrixkod Generatori)
+// ---------------------------------------------------------------------------
+export type VdpFieldType =
+  | "text"
+  | "ean13"
+  | "ean8"
+  | "code128"
+  | "qr"
+  | "datamatrix"
+  | "counter"
+
+export type VdpCoverMode = "auto" | "white" | "custom" | "transparent"
+
+export interface VdpHandoff {
+  job_id: string
+  filename: string
+  source_label?: string
+}
+
+export interface VdpFontItem {
+  key: string
+  label: string
+  source: string
+}
+
+export interface VdpFieldSpec {
+  id: string
+  name: string
+  field_type: VdpFieldType
+  column: string
+  template_str: string
+  rect_mm: [number, number, number, number]
+  cover_existing: boolean
+  cover_mode: VdpCoverMode
+  cover_color_hex: string
+  font_name: string
+  font_size_pt: number
+  auto_shrink: boolean
+  align: "left" | "center" | "right"
+  valign: "top" | "middle" | "bottom"
+  color_hex: string
+  rotation: 0 | 90 | 180 | 270
+  show_barcode_text: boolean
+  bwr_pt: number
+  counter_start: number
+  counter_step: number
+  counter_pad: number
+  counter_prefix: string
+  counter_suffix: string
+  from_placeholder?: boolean
+}
+
+export interface VdpInspectTemplateResponse {
+  source_job_id: string
+  tool: string
+  filename: string
+  stored_filename: string
+  page_count: number
+  page_index: number
+  width_mm: number
+  height_mm: number
+  preview_file: string
+  preview_px: [number, number]
+  detected_fields: VdpFieldSpec[]
+  fonts: VdpFontItem[]
+  ghostscript: GhostscriptInfo
+}
+
+export interface VdpParseDataResponse {
+  columns: string[]
+  rows: Record<string, string>[]
+  row_count: number
+  warnings: string[]
+}
+
+export interface VdpPreviewRowResponse {
+  preview_data_url: string
+  preview_px: [number, number]
+  warnings: string[]
+}
+
+export interface VdpRunOutputItem {
+  index: number
+  tag: string
+  qty: number
+  width_mm: number
+  height_mm: number
+  filename: string
+  thumb_file?: string | null
+  size_kb: number
+}
+
+export interface VdpRunResponse {
+  job_id: string
+  tool: string
+  source_job_id: string
+  rows_count: number
+  total_pages: number
+  converted_to_curves: boolean
+  warnings: string[]
+  items: VdpRunOutputItem[]
+  output_files: ExtractorOutputFileItem[]
+  row_files: string[]
+  combined_file?: string | null
+  primary_file: string
+  zip_file?: string | null
 }
 
 

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import {
   Archive,
+  Barcode,
+  BookOpen,
   Check,
   CheckCircle2,
   CircleDot,
@@ -19,6 +21,7 @@ import {
   Sparkles,
   Trash2,
   UploadCloud,
+  Wrench,
 } from "lucide-react"
 import { toast } from "sonner"
 
@@ -53,13 +56,19 @@ import {
   type ExtractorInspectResponse,
   type ExtractorPageMeta,
   type ExtractorRunResponse,
+  type FolderHandoff,
   type LabelHandoff,
+  type PdfPrepHandoff,
   type PrintHandoff,
   type ResizerHandoff,
+  type VdpHandoff,
 } from "@/lib/api"
 
 interface ExtractorTabProps {
   onSendToResizer: (handoff: ResizerHandoff) => void
+  onSendToFolder: (handoff: FolderHandoff) => void
+  onSendToPdfPrep: (handoff: PdfPrepHandoff) => void
+  onSendToVdp: (handoff: VdpHandoff) => void
   onSendToLabelImp: (handoff: LabelHandoff) => void
   onSendToPrintImp: (handoff: PrintHandoff) => void
 }
@@ -70,6 +79,9 @@ interface EditableCandidate extends ExtractorCandidate {
 
 export function ExtractorTab({
   onSendToResizer,
+  onSendToFolder,
+  onSendToPdfPrep,
+  onSendToVdp,
   onSendToLabelImp,
   onSendToPrintImp,
 }: ExtractorTabProps) {
@@ -1366,6 +1378,60 @@ export function ExtractorTab({
               >
                 <Expand />
                 <span>Ramka O'lchamiga Yuborish →</span>
+              </Button>
+
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  const filesToFold =
+                    result.design_files.length > 0
+                      ? result.design_files
+                      : [result.primary_design_file]
+                  onSendToFolder({
+                    job_id: result.job_id,
+                    filenames: filesToFold,
+                    source_label: `${result.source_filename} (${filesToFold.length} ta dizayn)`,
+                  })
+                }}
+              >
+                <BookOpen />
+                <span>Buklamaga →</span>
+              </Button>
+
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const filesToPrep =
+                    result.design_files.length > 0
+                      ? result.design_files
+                      : [result.primary_design_file]
+                  onSendToPdfPrep({
+                    job_id: result.job_id,
+                    filenames: filesToPrep,
+                    source_label: `${result.source_filename} (${filesToPrep.length} ta)`,
+                    initial_mode: "fix",
+                  })
+                }}
+              >
+                <Wrench />
+                <span>PDF Ustasiga →</span>
+              </Button>
+
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  onSendToVdp({
+                    job_id: result.job_id,
+                    filename: result.design_files[0] || result.primary_design_file,
+                    source_label: `${result.source_filename}`,
+                  })
+                }}
+              >
+                <Barcode />
+                <span>VDP →</span>
               </Button>
 
               <Button

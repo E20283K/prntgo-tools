@@ -49,10 +49,13 @@ from app.services import (
     claude_design_service,
     claude_terminal_service,
     extractor_service,
+    folder_service,
     label_imp_service,
+    pdf_prep_service,
     print_imp_service,
     resizer_service,
     sela_service,
+    vdp_service,
 )
 
 # Ensure WebAssembly & Font MIME types are registered for VectorCraft Web
@@ -970,6 +973,270 @@ async def resizer_run(body: ResizerRunRequest) -> Dict[str, Any]:
             extend_background=body.extend_background,
             stitch_mark_enabled=body.stitch_mark_enabled,
             stitch_mark_style=body.stitch_mark_style,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+# ---------------------------------------------------------------------------
+# 4C. FOLDED LABEL BUILDER (1A — BUKLAMA ETIKETKA) ENDPOINTS
+# ---------------------------------------------------------------------------
+class FolderRunRequest(BaseModel):
+    source_job_id: str
+    pairs: List[Dict[str, Any]]
+    preset: str = "vertical-bottom-fold"
+    sew_start_mm: float = 10.0
+    sew_end_mm: float = 10.0
+    fold_gap_mm: float = 0.0
+    front_rotation: Optional[int] = None
+    back_rotation: Optional[int] = None
+    end_fold_axis: str = "horizontal"
+    strip_inner_borders: bool = True
+    border_mode: str = "auto"
+    border_width_mm: Optional[float] = None
+    extend_background: bool = True
+    fold_mark_style: str = "dashed"
+    sew_mark_style: str = "none"
+
+
+@app.post("/api/folder/inspect", dependencies=[Depends(require_auth)])
+async def folder_inspect(
+    files: Optional[List[UploadFile]] = File(None),
+    from_job_id: Optional[str] = Form(None),
+    from_filenames_json: Optional[str] = Form(None),
+) -> Dict[str, Any]:
+    try:
+        uploaded: List[tuple[str, bytes]] = []
+        for f in (files or []):
+            if f.filename:
+                uploaded.append((f.filename, await f.read()))
+        handoff_names = json.loads(from_filenames_json) if from_filenames_json else None
+        return await asyncio.to_thread(
+            folder_service.inspect_pdfs_for_fold,
+            uploaded_files=uploaded,
+            from_job_id=from_job_id or None,
+            from_filenames=handoff_names,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/folder/run", dependencies=[Depends(require_auth)])
+async def folder_run(body: FolderRunRequest) -> Dict[str, Any]:
+    try:
+        return await asyncio.to_thread(
+            folder_service.run_fold_job,
+            source_job_id=body.source_job_id,
+            pairs=body.pairs,
+            preset=body.preset,
+            sew_start_mm=body.sew_start_mm,
+            sew_end_mm=body.sew_end_mm,
+            fold_gap_mm=body.fold_gap_mm,
+            front_rotation=body.front_rotation,
+            back_rotation=body.back_rotation,
+            end_fold_axis=body.end_fold_axis,
+            strip_inner_borders=body.strip_inner_borders,
+            border_mode=body.border_mode,
+            border_width_mm=body.border_width_mm,
+            extend_background=body.extend_background,
+            fold_mark_style=body.fold_mark_style,
+            sew_mark_style=body.sew_mark_style,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+# ---------------------------------------------------------------------------
+# 4D. PDF USTASI (1B PAGE ORGANIZER & 1C PREPRESS FIXER) ENDPOINTS
+# ---------------------------------------------------------------------------
+class PdfPrepOrganizeRequest(BaseModel):
+    source_job_id: str
+    items: List[Dict[str, Any]]
+    output_mode: str = "merged"
+    output_name: Optional[str] = None
+
+
+class PdfPrepFixRequest(BaseModel):
+    source_job_id: str
+    file_indices: Optional[List[int]] = None
+    convert_to_curves: bool = True
+    color_mode: str = "keep"
+    preserve_spot_colors: bool = True
+    force_pure_black_k100: bool = True
+    black_overprint: bool = False
+    fix_hairlines: bool = True
+    min_line_mm: float = 0.15
+    strip_redundant_clips: bool = True
+
+
+@app.post("/api/pdf-prep/inspect", dependencies=[Depends(require_auth)])
+async def pdf_prep_inspect(
+    files: Optional[List[UploadFile]] = File(None),
+    from_job_id: Optional[str] = Form(None),
+    from_filenames_json: Optional[str] = Form(None),
+) -> Dict[str, Any]:
+    try:
+        uploaded: List[tuple[str, bytes]] = []
+        for f in (files or []):
+            if f.filename:
+                uploaded.append((f.filename, await f.read()))
+        handoff_names = json.loads(from_filenames_json) if from_filenames_json else None
+        return await asyncio.to_thread(
+            pdf_prep_service.inspect_pdfs_for_prep,
+            uploaded_files=uploaded,
+            from_job_id=from_job_id or None,
+            from_filenames=handoff_names,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/pdf-prep/organize", dependencies=[Depends(require_auth)])
+async def pdf_prep_organize(body: PdfPrepOrganizeRequest) -> Dict[str, Any]:
+    try:
+        return await asyncio.to_thread(
+            pdf_prep_service.run_organize_job,
+            source_job_id=body.source_job_id,
+            items=body.items,
+            output_mode=body.output_mode,
+            output_name=body.output_name,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/pdf-prep/fix", dependencies=[Depends(require_auth)])
+async def pdf_prep_fix(body: PdfPrepFixRequest) -> Dict[str, Any]:
+    try:
+        return await asyncio.to_thread(
+            pdf_prep_service.run_fix_job,
+            source_job_id=body.source_job_id,
+            file_indices=body.file_indices,
+            convert_to_curves=body.convert_to_curves,
+            color_mode=body.color_mode,
+            preserve_spot_colors=body.preserve_spot_colors,
+            force_pure_black_k100=body.force_pure_black_k100,
+            black_overprint=body.black_overprint,
+            fix_hairlines=body.fix_hairlines,
+            min_line_mm=body.min_line_mm,
+            strip_redundant_clips=body.strip_redundant_clips,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+# ---------------------------------------------------------------------------
+# 4E. UNIVERSAL VDP (1D — SIZES, ARTICLES, BARCODES, QR, DATAMATRIX) ENDPOINTS
+# ---------------------------------------------------------------------------
+class VdpSampleXlsxRequest(BaseModel):
+    columns: List[str] = ["SIZE", "ART", "EAN13", "QTY"]
+
+
+class VdpPreviewRowRequest(BaseModel):
+    source_job_id: str
+    fields: List[Dict[str, Any]]
+    row: Dict[str, Any]
+    row_index: int = 0
+    page_index: Optional[int] = None
+
+
+class VdpRunRequest(BaseModel):
+    source_job_id: str
+    fields: List[Dict[str, Any]]
+    rows: List[Dict[str, Any]]
+    page_index: Optional[int] = None
+    output_mode: str = "unique"
+    qty_column: Optional[str] = None
+    name_column: Optional[str] = None
+    convert_to_curves: bool = False
+
+
+@app.get("/api/vdp/fonts", dependencies=[Depends(require_auth)])
+def vdp_list_fonts() -> Dict[str, Any]:
+    return {"fonts": vdp_service.get_vdp_fonts()}
+
+
+@app.post("/api/vdp/fonts/upload", dependencies=[Depends(require_auth)])
+async def vdp_upload_font(file: UploadFile = File(...)) -> Dict[str, Any]:
+    try:
+        raw = await file.read()
+        return await asyncio.to_thread(vdp_service.upload_vdp_font, file.filename or "font.ttf", raw)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/vdp/inspect-template", dependencies=[Depends(require_auth)])
+async def vdp_inspect_template(
+    file: Optional[UploadFile] = File(None),
+    from_job_id: Optional[str] = Form(None),
+    from_filename: Optional[str] = Form(None),
+    page_index: int = Form(0),
+) -> Dict[str, Any]:
+    try:
+        uploaded = None
+        if file and file.filename:
+            uploaded = (file.filename, await file.read())
+        return await asyncio.to_thread(
+            vdp_service.inspect_template_for_vdp,
+            uploaded_file=uploaded,
+            from_job_id=from_job_id or None,
+            from_filename=from_filename or None,
+            page_index=page_index,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/vdp/parse-data", dependencies=[Depends(require_auth)])
+async def vdp_parse_data(file: UploadFile = File(...)) -> Dict[str, Any]:
+    try:
+        raw = await file.read()
+        return await asyncio.to_thread(vdp_service.parse_vdp_data_upload, file.filename or "data.csv", raw)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/vdp/export-sample-xlsx", dependencies=[Depends(require_auth)])
+async def vdp_export_sample_xlsx(body: VdpSampleXlsxRequest) -> Response:
+    try:
+        xlsx_bytes = await asyncio.to_thread(vdp_service.export_vdp_sample_xlsx, body.columns)
+        return Response(
+            content=xlsx_bytes,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": 'attachment; filename="printgoo_vdp_shablon.xlsx"'},
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/vdp/preview-row", dependencies=[Depends(require_auth)])
+async def vdp_preview_row(body: VdpPreviewRowRequest) -> Dict[str, Any]:
+    try:
+        return await asyncio.to_thread(
+            vdp_service.render_vdp_preview_row,
+            source_job_id=body.source_job_id,
+            fields=body.fields,
+            row=body.row,
+            row_index=body.row_index,
+            page_index=body.page_index,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/vdp/run", dependencies=[Depends(require_auth)])
+async def vdp_run(body: VdpRunRequest) -> Dict[str, Any]:
+    try:
+        return await asyncio.to_thread(
+            vdp_service.run_vdp_job,
+            source_job_id=body.source_job_id,
+            fields=body.fields,
+            rows=body.rows,
+            page_index=body.page_index,
+            output_mode=body.output_mode,
+            qty_column=body.qty_column,
+            name_column=body.name_column,
+            convert_to_curves=body.convert_to_curves,
         )
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))

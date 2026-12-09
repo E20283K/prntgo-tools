@@ -987,15 +987,7 @@ def resize_pdf_page_to_doc(
             pass
 
         # Ensure FontDescriptor has /CapHeight for CorelDRAW / Illustrator compatibility
-        for xref in range(1, doc.xref_length()):
-            try:
-                obj = doc.xref_object(xref)
-                if "/Type /FontDescriptor" in obj and "/CapHeight" not in obj:
-                    ascent_type, ascent_val = doc.xref_get_key(xref, "Ascent")
-                    cap_h = ascent_val if (ascent_type in ("int", "float") and ascent_val) else "700"
-                    doc.xref_set_key(xref, "CapHeight", str(cap_h))
-            except Exception:
-                continue
+        ensure_font_cap_height(doc)
 
         compact_bytes = doc.tobytes(garbage=3, deflate=True)
         doc.close()
@@ -1003,3 +995,80 @@ def resize_pdf_page_to_doc(
         return clean_doc, geom, meta
     finally:
         src_doc.close()
+
+
+def ensure_font_cap_height(doc: pymupdf.Document) -> None:
+    """Ensures every FontDescriptor has /CapHeight for CorelDRAW / Illustrator compatibility."""
+    for xref in range(1, doc.xref_length()):
+        try:
+            obj = doc.xref_object(xref)
+            if "/Type /FontDescriptor" in obj and "/CapHeight" not in obj:
+                ascent_type, ascent_val = doc.xref_get_key(xref, "Ascent")
+                cap_h = ascent_val if (ascent_type in ("int", "float") and ascent_val) else "700"
+                doc.xref_set_key(xref, "CapHeight", str(cap_h))
+        except Exception:
+            continue
+
+
+def strip_clip_paths_from_stream(stream_bytes: bytes) -> bytes:
+    """
+    Removes `re W n` / `re W* n` clipping-only path blocks from a page content stream
+    (e.g., wrapper clip rectangles added by `show_pdf_page`), leaving all painted
+    paths, Form XObject `Do` calls, and transforms intact.
+    """
+    try:
+        text = stream_bytes.decode("latin1")
+    except Exception:
+        return stream_bytes
+
+    tokens = [m.group(0) for m in _STREAM_TOKEN_RE.finditer(text)]
+    out_cmds: List[str] = []
+    operands: List[str] = []
+    path_cmds: List[str] = []
+    has_clip = False
+
+    path_build_ops = {"m", "l", "c", "v", "y", "h", "re"}
+    path_end_ops = {"S", "s", "f", "F", "f*", "B", "B*", "b", "b*", "n"}
+
+    for tok in tokens:
+        if _is_num(tok) or tok.startswith(("/", "(", "<", "[")):
+            operands.append(tok)
+            continue
+
+        op = tok
+        cmd_str = (" ".join(operands) + " " + op).strip()
+
+        if op in path_build_ops:
+            path_cmds.append(cmd_str)
+            operands.clear()
+            continue
+
+        if op in ("W", "W*") and not operands:
+            has_clip = True
+            operands.clear()
+            continue
+
+        if op in path_end_ops:
+            if op == "n" and has_clip:
+                # Drop pure clipping-only path block
+                pass
+            else:
+                out_cmds.extend(path_cmds)
+                out_cmds.append(op)
+            path_cmds.clear()
+            has_clip = False
+            operands.clear()
+            continue
+
+        if path_cmds:
+            out_cmds.extend(path_cmds)
+            path_cmds.clear()
+            has_clip = False
+
+        out_cmds.append(cmd_str)
+        operands.clear()
+
+    if path_cmds:
+        out_cmds.extend(path_cmds)
+
+    return "\n".join(out_cmds).encode("latin1")

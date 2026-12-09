@@ -1,4 +1,6 @@
 import {
+  Barcode,
+  BookOpen,
   Cog,
   Cylinder,
   Expand,
@@ -8,6 +10,7 @@ import {
   Scissors,
   Sparkles,
   Tag,
+  Wrench,
 } from "lucide-react"
 
 import printgooLogo from "@/assets/printgoo_logo.svg"
@@ -29,8 +32,11 @@ import {
 
 export type TabKey =
   | "sela"
+  | "folder"
   | "extractor"
   | "resizer"
+  | "pdf-prep"
+  | "vdp"
   | "label-imp"
   | "print-imp"
   | "ai-design"
@@ -80,6 +86,16 @@ export function AppSidebar({
               </SidebarMenuItem>
               <SidebarMenuItem>
                 <SidebarMenuButton
+                  isActive={activeTab === "folder"}
+                  tooltip="Buklama Etiketka (Center-Fold)"
+                  onClick={() => onSelectTab("folder")}
+                >
+                  <BookOpen />
+                  <span>Buklama Etiketka</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton
                   isActive={activeTab === "label-imp"}
                   tooltip="Val Montaji"
                   onClick={() => onSelectTab("label-imp")}
@@ -94,7 +110,7 @@ export function AppSidebar({
         </SidebarGroup>
 
         <SidebarGroup>
-          <SidebarGroupLabel>Ofset va raqamli bosma</SidebarGroupLabel>
+          <SidebarGroupLabel>Prepress va bosma</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
               <SidebarMenuItem>
@@ -115,6 +131,26 @@ export function AppSidebar({
                 >
                   <Expand />
                   <span>Ramka O'lchami</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  isActive={activeTab === "pdf-prep"}
+                  tooltip="PDF Ustasi (Sahifa + Krivoy)"
+                  onClick={() => onSelectTab("pdf-prep")}
+                >
+                  <Wrench />
+                  <span>PDF Ustasi</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  isActive={activeTab === "vdp"}
+                  tooltip="Razmer & Shtrixkod (VDP)"
+                  onClick={() => onSelectTab("vdp")}
+                >
+                  <Barcode />
+                  <span>Razmer & Shtrixkod</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>

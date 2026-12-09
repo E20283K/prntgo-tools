@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   AlertTriangle,
   Archive,
+  BookOpen,
   CheckCircle2,
   Cylinder,
   Download,
@@ -14,6 +15,7 @@ import {
   Ruler,
   Sparkles,
   UploadCloud,
+  Wrench,
   X,
 } from "lucide-react"
 import { toast } from "sonner"
@@ -49,7 +51,9 @@ import {
   jobCdrBundleUrl,
   jobFileUrl,
   type AnchorPoint,
+  type FolderHandoff,
   type LabelHandoff,
+  type PdfPrepHandoff,
   type PrintHandoff,
   type ResizerBorderMode,
   type ResizerHandoff,
@@ -63,6 +67,8 @@ import {
 interface ResizerTabProps {
   handoff: ResizerHandoff | null
   onClearHandoff: () => void
+  onSendToFolder: (handoff: FolderHandoff) => void
+  onSendToPdfPrep: (handoff: PdfPrepHandoff) => void
   onSendToLabelImp: (handoff: LabelHandoff) => void
   onSendToPrintImp: (handoff: PrintHandoff) => void
 }
@@ -193,6 +199,8 @@ function computeItemGeometry(
 export function ResizerTab({
   handoff,
   onClearHandoff,
+  onSendToFolder,
+  onSendToPdfPrep,
   onSendToLabelImp,
   onSendToPrintImp,
 }: ResizerTabProps) {
@@ -1667,6 +1675,40 @@ export function ResizerTab({
               >
                 <LayoutGrid />
                 <span>Varaq Montajiga Yuborish →</span>
+              </Button>
+
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  onSendToFolder({
+                    job_id: result.job_id,
+                    filenames:
+                      result.resized_files.length > 0
+                        ? result.resized_files
+                        : [result.primary_file],
+                    source_label: `Ramka O'lchami (${result.items_count} ta)`,
+                  })
+                }}
+              >
+                <BookOpen />
+                <span>Buklamaga →</span>
+              </Button>
+
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  onSendToPdfPrep({
+                    job_id: result.job_id,
+                    filenames: [result.primary_file],
+                    source_label: `Ramka O'lchami (${result.items_count} ta)`,
+                    initial_mode: "fix",
+                  })
+                }}
+              >
+                <Wrench />
+                <span>PDF Ustasiga →</span>
               </Button>
 
               {result.zip_file && (
