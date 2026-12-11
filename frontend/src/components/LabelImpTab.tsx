@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   AlertTriangle,
   Archive,
@@ -11,8 +11,10 @@ import {
   Loader2,
   Play,
   RefreshCw,
+  RotateCcw,
   RotateCw,
   SlidersHorizontal,
+  Trash2,
   UploadCloud,
   Wrench,
   X,
@@ -92,6 +94,8 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
   const [dragOver, setDragOver] = useState(false)
   const [inspected, setInspected] = useState<LabelInspectDesign[]>([])
   const [selectedDesignIndex, setSelectedDesignIndex] = useState<number>(0)
+  const [excludedIndices, setExcludedIndices] = useState<number[]>([])
+  const [showExcluded, setShowExcluded] = useState<boolean>(false)
 
   const [customGear, setCustomGear] = useState("")
   const [customCopies, setCustomCopies] = useState("")
@@ -133,6 +137,22 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
   const runSeqRef = useRef(0)
 
   const hasSource = Boolean(handoff || files.length > 0)
+
+  const excludedSet = useMemo(() => new Set(excludedIndices), [excludedIndices])
+  const activeItems = useMemo(
+    () =>
+      inspected
+        .map((design, idx) => ({ design, idx }))
+        .filter(({ idx }) => !excludedSet.has(idx)),
+    [inspected, excludedSet]
+  )
+  const excludedItems = useMemo(
+    () =>
+      inspected
+        .map((design, idx) => ({ design, idx }))
+        .filter(({ idx }) => excludedSet.has(idx)),
+    [inspected, excludedSet]
+  )
 
   const clearPreview = useCallback(() => {
     previewAbortRef.current?.abort()
@@ -177,6 +197,10 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
 
   const refreshLivePreview = useCallback(async () => {
     if (!handoff && files.length === 0) {
+      clearPreview()
+      return
+    }
+    if (inspected.length > 0 && activeItems.length === 0) {
       clearPreview()
       return
     }
@@ -255,6 +279,8 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
     gapMm,
     maxWidthMm,
     selectedDesignIndex,
+    inspected.length,
+    activeItems.length,
     clearPreview,
   ])
 
@@ -262,6 +288,8 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
     if (handoff) {
       setFiles([])
       setSelectedDesignIndex(0)
+      setExcludedIndices([])
+      setShowExcluded(false)
     }
   }, [handoff])
 
@@ -269,6 +297,8 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
     if (!hasSource) {
       setInspected([])
       setSelectedDesignIndex(0)
+      setExcludedIndices([])
+      setShowExcluded(false)
       return
     }
     const timer = window.setTimeout(() => {
@@ -301,6 +331,41 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
     if (!pdfs.length) return
     setFiles(pdfs)
     setSelectedDesignIndex(0)
+    setExcludedIndices([])
+    setShowExcluded(false)
+  }
+
+  function handleExcludeDesign(idxToRemove: number) {
+    setExcludedIndices((prev) => {
+      if (prev.includes(idxToRemove)) return prev
+      const next = [...prev, idxToRemove]
+      if (selectedDesignIndex === idxToRemove) {
+        const nextSet = new Set(next)
+        const remaining = inspected
+          .map((_, i) => i)
+          .filter((i) => !nextSet.has(i))
+        if (remaining.length > 0) {
+          const after = remaining.find((i) => i > idxToRemove)
+          setSelectedDesignIndex(after ?? remaining[remaining.length - 1])
+        }
+      }
+      return next
+    })
+  }
+
+  function handleRestoreDesign(idxToRestore: number) {
+    setExcludedIndices((prev) => prev.filter((i) => i !== idxToRestore))
+    if (activeItems.length === 0) {
+      setSelectedDesignIndex(idxToRestore)
+    }
+  }
+
+  function handleRestoreAllDesigns() {
+    setExcludedIndices([])
+    setShowExcluded(false)
+    if (activeItems.length === 0 && inspected.length > 0) {
+      setSelectedDesignIndex(0)
+    }
   }
 
   function handleQuickRotate90() {
@@ -347,6 +412,13 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
       fd.append("max_cylinder_width_mm", maxWidthMm)
       fd.append("export_svg", String(exportSvg))
       fd.append("export_eps", String(exportEps))
+      if (excludedIndices.length > 0) {
+        const kept = activeItems.map((item) => item.idx)
+        if (kept.length === 0) {
+          throw new Error("Montaj uchun kamida bitta stiker qoldiring.")
+        }
+        fd.append("selected_indices_json", JSON.stringify(kept))
+      }
 
       const startRes = await apiFetch("/api/label-imp/run/start", {
         method: "POST",
@@ -507,72 +579,159 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
 
             {inspected.length > 0 && (
               <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
                   <span>
-                    Aniqlangan stikerlar ({inspected.length} ta) — oldindan ko'rish uchun ustiga bosing
+                    {excludedItems.length > 0
+                      ? `Tanlangan stikerlar (${activeItems.length} / ${inspected.length} ta)`
+                      : `Aniqlangan stikerlar (${inspected.length} ta)`}{" "}
+                    — oldindan ko'rish uchun ustiga bosing
                   </span>
+                  {excludedItems.length > 0 && (
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        variant={showExcluded ? "secondary" : "outline"}
+                        size="sm"
+                        className="h-6 px-2 text-[11px]"
+                        onClick={() => setShowExcluded((v) => !v)}
+                      >
+                        Olib tashlangan ({excludedItems.length})
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-6 px-2 text-[11px]"
+                        onClick={handleRestoreAllDesigns}
+                      >
+                        <RotateCcw className="size-3" />
+                        <span>Tiklash</span>
+                      </Button>
+                    </div>
+                  )}
                 </div>
-                <div className="max-h-[420px] overflow-y-auto rounded-lg border">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Dizayn</TableHead>
-                        <TableHead>Eni × Bo'yi</TableHead>
-                        <TableHead>Avto Val</TableHead>
-                        <TableHead>Nusxa</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {inspected.map((d, i) => {
-                        const isSelected = i === selectedDesignIndex
-                        return (
-                          <TableRow
-                            key={`${d.display_name}-${i}`}
-                            data-state={isSelected ? "selected" : undefined}
-                            onClick={() => setSelectedDesignIndex(i)}
-                            className={`cursor-pointer transition-colors ${
-                              isSelected
-                                ? "bg-primary/10 font-medium hover:bg-primary/15"
-                                : "hover:bg-muted/60"
-                            }`}
-                          >
-                            <TableCell>
-                              <span className="inline-flex items-center gap-1.5">
-                                {isSelected && (
-                                  <Eye className="size-3.5 shrink-0 text-primary" />
-                                )}
-                                <span className="truncate">{d.display_name}</span>
-                              </span>
-                            </TableCell>
-                            <TableCell className="tabular-nums">
-                              <span className="inline-flex items-center gap-1.5">
-                                <span>
-                                  {d.width_mm} × {d.length_mm} mm
+
+                {activeItems.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed p-6 text-center text-xs text-muted-foreground">
+                    <span>Barcha stikerlar ro'yxatdan olib tashlandi.</span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={handleRestoreAllDesigns}
+                    >
+                      <RotateCcw className="size-3.5" />
+                      <span>Hammasini qaytarish ({inspected.length} ta)</span>
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="max-h-[420px] overflow-y-auto rounded-lg border">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead className="w-8 px-1.5" />
+                          <TableHead className="px-2">Dizayn</TableHead>
+                          <TableHead className="px-2">Eni × Bo'yi</TableHead>
+                          <TableHead className="px-2">Avto Val</TableHead>
+                          <TableHead className="px-2">Nusxa</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {activeItems.map(({ design: d, idx: i }) => {
+                          const isSelected = i === selectedDesignIndex
+                          return (
+                            <TableRow
+                              key={`${d.display_name}-${i}`}
+                              data-state={isSelected ? "selected" : undefined}
+                              onClick={() => setSelectedDesignIndex(i)}
+                              className={`cursor-pointer transition-colors ${
+                                isSelected
+                                  ? "bg-primary/10 font-medium hover:bg-primary/15"
+                                  : "hover:bg-muted/60"
+                              }`}
+                            >
+                              <TableCell className="w-8 px-1.5 py-1.5">
+                                <button
+                                  type="button"
+                                  title="Ro'yxatdan olib tashlash"
+                                  aria-label={`${d.display_name} ni olib tashlash`}
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    handleExcludeDesign(i)
+                                  }}
+                                  className="flex size-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive"
+                                >
+                                  <Trash2 className="size-3.5" />
+                                </button>
+                              </TableCell>
+                              <TableCell className="px-2 py-1.5">
+                                <span className="inline-flex items-center gap-1.5">
+                                  {isSelected && (
+                                    <Eye className="size-3.5 shrink-0 text-primary" />
+                                  )}
+                                  <span className="truncate">
+                                    {d.display_name}
+                                  </span>
                                 </span>
-                                {d.rotation_deg ? (
-                                  <Badge
-                                    variant="outline"
-                                    className="px-1.5 py-0 text-[10px] font-normal text-muted-foreground"
-                                  >
-                                    {d.rotation_deg}°
-                                  </Badge>
-                                ) : null}
-                              </span>
-                            </TableCell>
-                            <TableCell>
-                              <Badge variant="secondary" className="tabular-nums">
-                                {d.recommended_gear ?? "-"} val
-                              </Badge>
-                            </TableCell>
-                            <TableCell className="tabular-nums">
-                              {d.recommended_copies ?? "-"}x
-                            </TableCell>
-                          </TableRow>
-                        )
-                      })}
-                    </TableBody>
-                  </Table>
-                </div>
+                              </TableCell>
+                              <TableCell className="px-2 py-1.5 tabular-nums">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span>
+                                    {d.width_mm} × {d.length_mm} mm
+                                  </span>
+                                  {d.rotation_deg ? (
+                                    <Badge
+                                      variant="outline"
+                                      className="px-1.5 py-0 text-[10px] font-normal text-muted-foreground"
+                                    >
+                                      {d.rotation_deg}°
+                                    </Badge>
+                                  ) : null}
+                                </span>
+                              </TableCell>
+                              <TableCell className="px-2 py-1.5">
+                                <Badge
+                                  variant="secondary"
+                                  className="tabular-nums"
+                                >
+                                  {d.recommended_gear ?? "-"} val
+                                </Badge>
+                              </TableCell>
+                              <TableCell className="px-2 py-1.5 tabular-nums">
+                                {d.recommended_copies ?? "-"}x
+                              </TableCell>
+                            </TableRow>
+                          )
+                        })}
+                      </TableBody>
+                    </Table>
+                  </div>
+                )}
+
+                {showExcluded && excludedItems.length > 0 && (
+                  <div className="space-y-1.5 rounded-lg border border-dashed bg-muted/20 p-2.5">
+                    <div className="text-[11px] font-medium text-muted-foreground">
+                      Olib tashlangan stikerlar ({excludedItems.length} ta) —
+                      montajga kiritilmaydi:
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {excludedItems.map(({ design: d, idx: i }) => (
+                        <button
+                          key={`excl-${d.display_name}-${i}`}
+                          type="button"
+                          onClick={() => handleRestoreDesign(i)}
+                          title="Ro'yxatga qaytarish"
+                          className="inline-flex items-center gap-1.5 rounded-md border bg-background px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:border-primary hover:text-foreground"
+                        >
+                          <RotateCcw className="size-3 text-primary" />
+                          <span className="max-w-[180px] truncate line-through">
+                            {d.display_name}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </CardContent>
@@ -862,13 +1021,17 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
               size="lg"
               className="w-full"
               onClick={() => void handleRun()}
-              disabled={running}
+              disabled={
+                running || (inspected.length > 0 && activeItems.length === 0)
+              }
             >
               {running ? <Loader2 className="animate-spin" /> : <Play />}
               <span>
                 {running
                   ? `Montaj bajarilmoqda...${runProgress ? ` ${runProgress.percent}%` : ""}`
-                  : "Valga Joylashtirish"}
+                  : excludedItems.length > 0
+                    ? `Valga Joylashtirish (${activeItems.length} / ${inspected.length} ta)`
+                    : "Valga Joylashtirish"}
               </span>
             </Button>
 

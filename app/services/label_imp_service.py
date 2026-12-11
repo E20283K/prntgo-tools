@@ -172,6 +172,19 @@ def inspect_pdf_sources(
     }
 
 
+def _filter_designs_by_indices(
+    all_designs: List[Any],
+    selected_indices: Optional[List[int]],
+) -> List[Any]:
+    if selected_indices is None:
+        return all_designs
+    wanted = {int(i) for i in selected_indices}
+    filtered = [d for idx, d in enumerate(all_designs) if idx in wanted]
+    if not filtered:
+        raise ValueError("Montaj uchun kamida bitta stiker qoldiring.")
+    return filtered
+
+
 def preview_label_imposition_pdf(
     uploaded_files: Optional[List[Tuple[str, bytes]]] = None,
     from_job_id: Optional[str] = None,
@@ -191,6 +204,7 @@ def preview_label_imposition_pdf(
     column_gap_mm: float = 5.0,
     max_cylinder_width_mm: float = 0.0,
     design_index: Optional[int] = None,
+    selected_indices: Optional[List[int]] = None,
 ) -> Tuple[bytes, int]:
     """
     Runs label imposition in a temporary directory and returns (pdf_bytes, page_count)
@@ -257,25 +271,35 @@ def preview_label_imposition_pdf(
             ]
         elif combine_same_gear:
             overrides = {str(p): (custom_gear, custom_copies) for p in input_paths}
+            if selected_indices is not None:
+                all_designs = []
+                for p in input_paths:
+                    all_designs.extend(inspect_pdf_designs(p))
+                batch_items: List[Any] = _filter_designs_by_indices(all_designs, selected_indices)
+            else:
+                batch_items = list(input_paths)
             results = engine.process_batch_combined_by_gear(
-                input_paths,
+                batch_items,
                 output_dir=outputs_dir,
                 config=config,
                 overrides=overrides,
                 group_by_file=separate_by_file,
             )
         else:
-            results = []
+            all_designs = []
             for p in input_paths:
-                results.extend(
-                    engine.process_all_designs_in_file(
-                        p,
-                        output_dir=outputs_dir,
-                        config=config,
-                        custom_gear=custom_gear,
-                        custom_copies=custom_copies,
-                    )
+                all_designs.extend(inspect_pdf_designs(p))
+            chosen_designs = _filter_designs_by_indices(all_designs, selected_indices)
+            results = [
+                engine.process_design_info(
+                    d,
+                    output_dir=outputs_dir,
+                    config=config,
+                    custom_gear=custom_gear,
+                    custom_copies=custom_copies,
                 )
+                for d in chosen_designs
+            ]
 
         pdf_outputs: List[Path] = []
         seen: set[str] = set()
@@ -341,6 +365,7 @@ def run_label_imposition_job(
     max_cylinder_width_mm: float = 0.0,
     export_svg: bool = False,
     export_eps: bool = False,
+    selected_indices: Optional[List[int]] = None,
     progress_callback: Optional[Callable[[int, int, str], None]] = None,
 ) -> Dict[str, Any]:
     """Run Label Imposition on uploaded PDFs or directly on a previous Sela job output."""
@@ -398,8 +423,16 @@ def run_label_imposition_job(
 
     if combine_same_gear:
         overrides = {str(p): (custom_gear, custom_copies) for p in input_paths}
+        if selected_indices is not None:
+            all_designs = []
+            for idx, p in enumerate(input_paths, start=1):
+                _report(idx, len(input_paths) + 1, f"Fayl tahlil qilinmoqda ({idx}/{len(input_paths)}): {p.name}")
+                all_designs.extend(inspect_pdf_designs(p))
+            batch_items_run: List[Any] = _filter_designs_by_indices(all_designs, selected_indices)
+        else:
+            batch_items_run = list(input_paths)
         results = engine.process_batch_combined_by_gear(
-            input_paths,
+            batch_items_run,
             output_dir=outputs_dir,
             config=config,
             overrides=overrides,
@@ -411,6 +444,7 @@ def run_label_imposition_job(
         for idx, p in enumerate(input_paths, start=1):
             _report(idx, len(input_paths) + 1, f"Fayl tahlil qilinmoqda ({idx}/{len(input_paths)}): {p.name}")
             all_designs.extend(inspect_pdf_designs(p))
+        all_designs = _filter_designs_by_indices(all_designs, selected_indices)
         total_d = max(1, len(all_designs))
         results = []
         src_docs: Dict[Path, pymupdf.Document] = {}
