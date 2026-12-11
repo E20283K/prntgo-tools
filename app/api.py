@@ -484,6 +484,7 @@ async def label_imp_inspect(
     files: Optional[List[UploadFile]] = File(None),
     from_job_id: Optional[str] = Form(None),
     from_filename: Optional[str] = Form(None),
+    from_filenames_json: Optional[str] = Form(None),
     rotation_mode: str = Form("auto"),
     custom_gear: Optional[str] = Form(None),
     custom_copies: Optional[str] = Form(None),
@@ -498,12 +499,14 @@ async def label_imp_inspect(
 
         gear_val = int(custom_gear) if (custom_gear and custom_gear.strip().isdigit()) else None
         copies_val = int(custom_copies) if (custom_copies and custom_copies.strip().isdigit()) else None
+        handoff_names = json.loads(from_filenames_json) if (from_filenames_json and from_filenames_json.strip()) else None
 
         return await asyncio.to_thread(
             label_imp_service.inspect_pdf_sources,
             uploaded_files=uploaded,
             from_job_id=from_job_id or None,
             from_filename=from_filename or None,
+            from_filenames=handoff_names,
             rotation_mode=rotation_mode,
             custom_gear=gear_val,
             custom_copies=copies_val,
@@ -517,6 +520,7 @@ async def label_imp_preview(
     files: Optional[List[UploadFile]] = File(None),
     from_job_id: Optional[str] = Form(None),
     from_filename: Optional[str] = Form(None),
+    from_filenames_json: Optional[str] = Form(None),
     custom_gear: Optional[str] = Form(None),
     custom_copies: Optional[str] = Form(None),
     rotation_mode: str = Form("auto"),
@@ -545,12 +549,14 @@ async def label_imp_preview(
         rm_w = float(regmark_custom_width_mm) if (regmark_custom_width_mm and regmark_custom_width_mm.strip()) else None
         d_idx = int(design_index) if (design_index is not None and design_index.strip().isdigit()) else None
         sel_indices = [int(x) for x in json.loads(selected_indices_json)] if (selected_indices_json and selected_indices_json.strip()) else None
+        handoff_names = json.loads(from_filenames_json) if (from_filenames_json and from_filenames_json.strip()) else None
 
         pdf_bytes, page_count = await asyncio.to_thread(
             label_imp_service.preview_label_imposition_pdf,
             uploaded_files=uploaded,
             from_job_id=from_job_id or None,
             from_filename=from_filename or None,
+            from_filenames=handoff_names,
             custom_gear=gear_val,
             custom_copies=copies_val,
             rotation_mode=rotation_mode,
@@ -585,6 +591,7 @@ async def label_imp_run(
     files: Optional[List[UploadFile]] = File(None),
     from_job_id: Optional[str] = Form(None),
     from_filename: Optional[str] = Form(None),
+    from_filenames_json: Optional[str] = Form(None),
     custom_gear: Optional[str] = Form(None),
     custom_copies: Optional[str] = Form(None),
     rotation_mode: str = Form("auto"),
@@ -613,12 +620,14 @@ async def label_imp_run(
         copies_val = int(custom_copies) if (custom_copies and custom_copies.strip().isdigit()) else None
         rm_w = float(regmark_custom_width_mm) if (regmark_custom_width_mm and regmark_custom_width_mm.strip()) else None
         sel_indices = [int(x) for x in json.loads(selected_indices_json)] if (selected_indices_json and selected_indices_json.strip()) else None
+        handoff_names = json.loads(from_filenames_json) if (from_filenames_json and from_filenames_json.strip()) else None
 
         return await asyncio.to_thread(
             label_imp_service.run_label_imposition_job,
             uploaded_files=uploaded,
             from_job_id=from_job_id or None,
             from_filename=from_filename or None,
+            from_filenames=handoff_names,
             custom_gear=gear_val,
             custom_copies=copies_val,
             rotation_mode=rotation_mode,
@@ -646,6 +655,7 @@ async def label_imp_run_start(
     files: Optional[List[UploadFile]] = File(None),
     from_job_id: Optional[str] = Form(None),
     from_filename: Optional[str] = Form(None),
+    from_filenames_json: Optional[str] = Form(None),
     custom_gear: Optional[str] = Form(None),
     custom_copies: Optional[str] = Form(None),
     rotation_mode: str = Form("auto"),
@@ -675,11 +685,13 @@ async def label_imp_run_start(
         copies_val = int(custom_copies) if (custom_copies and custom_copies.strip().isdigit()) else None
         rm_w = float(regmark_custom_width_mm) if (regmark_custom_width_mm and regmark_custom_width_mm.strip()) else None
         sel_indices = [int(x) for x in json.loads(selected_indices_json)] if (selected_indices_json and selected_indices_json.strip()) else None
+        handoff_names = json.loads(from_filenames_json) if (from_filenames_json and from_filenames_json.strip()) else None
 
         return label_imp_service.start_label_imposition_run(
             uploaded_files=uploaded,
             from_job_id=from_job_id or None,
             from_filename=from_filename or None,
+            from_filenames=handoff_names,
             custom_gear=gear_val,
             custom_copies=copies_val,
             rotation_mode=rotation_mode,
@@ -876,18 +888,22 @@ class ExtractorRunRequest(BaseModel):
 
 @app.post("/api/extractor/inspect", dependencies=[Depends(require_auth)])
 async def extractor_inspect(
-    file: UploadFile = File(...),
+    file: Optional[UploadFile] = File(None),
+    from_job_id: Optional[str] = Form(None),
+    from_filename: Optional[str] = Form(None),
     target_w_mm: Optional[str] = Form(None),
     target_h_mm: Optional[str] = Form(None),
 ) -> Dict[str, Any]:
     try:
-        raw = await file.read()
+        raw = await file.read() if (file and file.filename) else None
         tw = float(target_w_mm) if (target_w_mm and target_w_mm.strip()) else None
         th = float(target_h_mm) if (target_h_mm and target_h_mm.strip()) else None
         return await asyncio.to_thread(
             extractor_service.inspect_pdf_for_extraction,
-            filename=file.filename or "document.pdf",
+            filename=(file.filename if file and file.filename else None),
             raw_bytes=raw,
+            from_job_id=from_job_id or None,
+            from_filename=from_filename or None,
             target_w_mm=tw,
             target_h_mm=th,
         )

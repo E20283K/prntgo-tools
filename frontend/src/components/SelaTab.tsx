@@ -10,6 +10,7 @@ import {
   ExternalLink,
   Eye,
   FileCheck,
+  FileCheck2,
   FileSliders,
   FileSpreadsheet,
   Layers,
@@ -71,6 +72,7 @@ import {
   selaSetPreviewImgUrl,
   selaSetPreviewUrl,
   type LabelHandoff,
+  type ProofHandoff,
   type SelaConfigResponse,
   type SelaGenerateResponse,
   type SelaQueueItem,
@@ -79,6 +81,7 @@ import {
 interface SelaTabProps {
   ready: boolean
   onSendToLabelImp: (handoff: LabelHandoff) => void
+  onSendToProof: (handoff: ProofHandoff) => void
 }
 
 const ORIENTATION_LABELS: Record<string, string> = {
@@ -94,7 +97,7 @@ const SET_MODE_LABELS: Record<string, string> = {
   interleaved: "Har dona uchun ketma-ket",
 }
 
-export function SelaTab({ ready, onSendToLabelImp }: SelaTabProps) {
+export function SelaTab({ ready, onSendToLabelImp, onSendToProof }: SelaTabProps) {
   const corel = useCorelSettings()
   const [config, setConfig] = useState<SelaConfigResponse | null>(null)
   const [templateName, setTemplateName] = useState<string>("")
@@ -955,6 +958,20 @@ export function SelaTab({ ready, onSendToLabelImp }: SelaTabProps) {
                   >
                     <Download />
                     <span>A4 PDF yuklab olish</span>
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      onSendToProof({
+                        job_id: result.job_id,
+                        filenames: [result.output_file],
+                        source_label: `Sela Etiketka (${result.total_labels} dona)`,
+                      })
+                    }
+                  >
+                    <FileCheck2 />
+                    <span>Tasdiqlash →</span>
                   </Button>
                   <Button
                     size="sm"

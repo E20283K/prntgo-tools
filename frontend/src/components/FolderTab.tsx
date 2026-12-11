@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Archive,
   ArrowLeftRight,
+  Barcode,
   BookOpen,
   CheckCircle2,
   Cylinder,
@@ -64,6 +65,7 @@ import {
   type PrintHandoff,
   type ProofHandoff,
   type ResizerBorderMode,
+  type VdpHandoff,
 } from "@/lib/api"
 
 interface FolderTabProps {
@@ -72,6 +74,7 @@ interface FolderTabProps {
   onSendToLabelImp: (handoff: LabelHandoff) => void
   onSendToPrintImp: (handoff: PrintHandoff) => void
   onSendToPdfPrep: (handoff: PdfPrepHandoff) => void
+  onSendToVdp: (handoff: VdpHandoff) => void
   onSendToColorStudio: (handoff: ColorStudioHandoff) => void
   onSendToProof: (handoff: ProofHandoff) => void
 }
@@ -157,6 +160,7 @@ export function FolderTab({
   onSendToLabelImp,
   onSendToPrintImp,
   onSendToPdfPrep,
+  onSendToVdp,
   onSendToColorStudio,
   onSendToProof,
 }: FolderTabProps) {
@@ -1521,6 +1525,20 @@ export function FolderTab({
                 variant="outline"
                 size="sm"
                 onClick={() =>
+                  onSendToVdp({
+                    job_id: result.job_id,
+                    filename: result.folded_files[0] || result.primary_file,
+                    source_label: `Buklama Etiketka`,
+                  })
+                }
+              >
+                <Barcode />
+                <span>VDP →</span>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
                   onSendToColorStudio({
                     job_id: result.job_id,
                     filename: result.primary_file,
@@ -1534,7 +1552,18 @@ export function FolderTab({
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() =>
+                onClick={() => {
+                  const sStart = Math.max(0, parseFloat(sewStartMm) || 0)
+                  const sEnd = Math.max(0, parseFloat(sewEndMm) || 0)
+                  const isHoriz =
+                    preset === "horizontal-book" ||
+                    (preset === "end-fold" && endFoldAxis === "horizontal")
+                  const foldAxisVal: "none" | "horizontal" | "vertical" =
+                    preset === "end-fold"
+                      ? "none"
+                      : preset === "horizontal-book"
+                        ? "vertical"
+                        : "horizontal"
                   onSendToProof({
                     job_id: result.job_id,
                     filenames:
@@ -1542,12 +1571,13 @@ export function FolderTab({
                         ? result.folded_files
                         : [result.primary_file],
                     source_label: `Buklama Etiketka (${result.items_count} ta)`,
-                    sew_top_mm: parseFloat(sewStartMm) || 0,
-                    sew_bottom_mm: parseFloat(sewEndMm) || 0,
-                    fold_axis:
-                      preset === "horizontal-book" ? "vertical" : "horizontal",
+                    sew_top_mm: isHoriz ? 0 : sStart,
+                    sew_bottom_mm: isHoriz ? 0 : sEnd,
+                    sew_left_mm: isHoriz ? sStart : 0,
+                    sew_right_mm: isHoriz ? sEnd : 0,
+                    fold_axis: foldAxisVal,
                   })
-                }
+                }}
               >
                 <FileCheck2 />
                 <span>Tasdiqlash →</span>

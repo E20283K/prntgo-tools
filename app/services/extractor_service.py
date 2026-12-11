@@ -8,7 +8,13 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import pymupdf
 
-from app.jobs import bundle_job_outputs_zip, create_job, get_job_dir, save_job_meta
+from app.jobs import (
+    bundle_job_outputs_zip,
+    create_job,
+    get_job_dir,
+    get_job_output_file,
+    save_job_meta,
+)
 from engines.design_extractor.extractor_engine import (
     detect_page_candidates,
     extract_region_to_pdf_doc,
@@ -39,15 +45,24 @@ def _find_source_pdf_in_job(source_job_id: str) -> Path:
 
 
 def inspect_pdf_for_extraction(
-    filename: str,
-    raw_bytes: bytes,
+    filename: Optional[str] = None,
+    raw_bytes: Optional[bytes] = None,
+    from_job_id: Optional[str] = None,
+    from_filename: Optional[str] = None,
     target_w_mm: Optional[float] = None,
     target_h_mm: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
-    Saves the uploaded PDF into a new inspection job, renders page previews,
+    Saves the uploaded or handed-off PDF into a new inspection job, renders page previews,
     and runs smart vector detection on every page to propose Designs and Dielines.
     """
+    if from_job_id and from_filename:
+        src_path = get_job_output_file(from_job_id, from_filename)
+        filename = src_path.name
+        raw_bytes = src_path.read_bytes()
+    if raw_bytes is None:
+        raise ValueError("Kamida bitta .pdf fayl yuklang yoki boshqa utilitdan yuboring.")
+
     safe_name = Path(filename or "document.pdf").name
     if not safe_name.lower().endswith(".pdf"):
         safe_name += ".pdf"

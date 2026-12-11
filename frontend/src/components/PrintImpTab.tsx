@@ -231,6 +231,12 @@ export function PrintImpTab({
       }
       if (handoff.dieline_filename && presets["packaging_50x35"]) {
         applyPreset("packaging_50x35", presets["packaging_50x35"])
+      } else if (
+        !handoff.dieline_filename &&
+        selectedPresetKey === "packaging_50x35" &&
+        presets["guillotine_50x35"]
+      ) {
+        applyPreset("guillotine_50x35", presets["guillotine_50x35"])
       }
       void executePreflight([], null, {
         silent: true,
@@ -326,7 +332,11 @@ export function PrintImpTab({
       {handoff && (
         <Alert>
           <Link2 />
-          <AlertTitle>Dizayn Ajratish xizmati natijasi ulandi</AlertTitle>
+          <AlertTitle>
+            {handoff.source_label
+              ? `${handoff.source_label} natijasi ulandi`
+              : "Boshqa utilit natijasi ulandi"}
+          </AlertTitle>
           <AlertDescription className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <span>
               Oldi dizaynlar: {handoff.front_filenames.join(", ")}
@@ -390,9 +400,11 @@ export function PrintImpTab({
                   const files = Array.from(e.target.files ?? [])
                   setFrontFiles(files)
                   if (files.length > 0) {
+                    if (handoff) onClearHandoff?.()
                     void executePreflight(files, dielineFile, {
                       silent: true,
                       forceTrim: false,
+                      activeHandoff: null,
                     })
                   } else {
                     setPreflight(null)

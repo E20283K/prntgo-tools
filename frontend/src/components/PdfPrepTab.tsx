@@ -4,6 +4,7 @@ import {
   Archive,
   ArrowDown,
   ArrowUp,
+  Barcode,
   BookOpen,
   CheckCircle2,
   Copy,
@@ -21,6 +22,7 @@ import {
   Loader2,
   Palette,
   RotateCw,
+  Scissors,
   ShieldCheck,
   Shuffle,
   Sparkles,
@@ -69,6 +71,7 @@ import {
   jobFileUrl,
   type BleedDielineHandoff,
   type ColorStudioHandoff,
+  type ExtractorHandoff,
   type FolderHandoff,
   type LabelHandoff,
   type PdfPrepFixResponse,
@@ -79,13 +82,16 @@ import {
   type PrintHandoff,
   type ProofHandoff,
   type ResizerHandoff,
+  type VdpHandoff,
 } from "@/lib/api"
 
 interface PdfPrepTabProps {
   handoff: PdfPrepHandoff | null
   onClearHandoff: () => void
+  onSendToExtractor: (handoff: ExtractorHandoff) => void
   onSendToResizer: (handoff: ResizerHandoff) => void
   onSendToFolder: (handoff: FolderHandoff) => void
+  onSendToVdp: (handoff: VdpHandoff) => void
   onSendToColorStudio: (handoff: ColorStudioHandoff) => void
   onSendToBleed: (handoff: BleedDielineHandoff) => void
   onSendToProof: (handoff: ProofHandoff) => void
@@ -105,8 +111,10 @@ interface EditablePageCard {
 export function PdfPrepTab({
   handoff,
   onClearHandoff,
+  onSendToExtractor,
   onSendToResizer,
   onSendToFolder,
+  onSendToVdp,
   onSendToColorStudio,
   onSendToBleed,
   onSendToProof,
@@ -372,7 +380,9 @@ export function PdfPrepTab({
     allFiles: string[],
     zipFile: string | null | undefined,
     sourceLabel: string
-  ) => (
+  ) => {
+    const targetFiles = allFiles.length > 0 ? allFiles : [primaryFile]
+    return (
     <CardAction className="flex flex-wrap gap-2">
       <Button
         size="sm"
@@ -380,7 +390,8 @@ export function PdfPrepTab({
           onSendToLabelImp({
             job_id: jobId,
             filename: primaryFile,
-            total_labels: allFiles.length || 1,
+            filenames: targetFiles,
+            total_labels: targetFiles.length,
             source_label: sourceLabel,
           })
         }
@@ -394,7 +405,7 @@ export function PdfPrepTab({
         onClick={() =>
           onSendToPrintImp({
             job_id: jobId,
-            front_filenames: allFiles.length > 0 ? allFiles : [primaryFile],
+            front_filenames: targetFiles,
             dieline_filename: null,
             source_label: sourceLabel,
           })
@@ -407,9 +418,23 @@ export function PdfPrepTab({
         variant="outline"
         size="sm"
         onClick={() =>
+          onSendToExtractor({
+            job_id: jobId,
+            filename: primaryFile,
+            source_label: sourceLabel,
+          })
+        }
+      >
+        <Scissors />
+        <span>Dizayn Ajratish →</span>
+      </Button>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() =>
           onSendToResizer({
             job_id: jobId,
-            filenames: [primaryFile],
+            filenames: targetFiles,
             source_label: sourceLabel,
           })
         }
@@ -423,13 +448,27 @@ export function PdfPrepTab({
         onClick={() =>
           onSendToFolder({
             job_id: jobId,
-            filenames: allFiles.length > 0 ? allFiles : [primaryFile],
+            filenames: targetFiles,
             source_label: sourceLabel,
           })
         }
       >
         <BookOpen />
         <span>Buklamaga →</span>
+      </Button>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() =>
+          onSendToVdp({
+            job_id: jobId,
+            filename: targetFiles[0] || primaryFile,
+            source_label: sourceLabel,
+          })
+        }
+      >
+        <Barcode />
+        <span>VDP →</span>
       </Button>
       <Button
         variant="outline"
@@ -451,7 +490,7 @@ export function PdfPrepTab({
         onClick={() =>
           onSendToBleed({
             job_id: jobId,
-            filenames: [primaryFile],
+            filenames: targetFiles,
             source_label: sourceLabel,
           })
         }
@@ -465,7 +504,7 @@ export function PdfPrepTab({
         onClick={() =>
           onSendToProof({
             job_id: jobId,
-            filenames: [primaryFile],
+            filenames: targetFiles,
             source_label: sourceLabel,
           })
         }
@@ -487,7 +526,8 @@ export function PdfPrepTab({
         </Button>
       )}
     </CardAction>
-  )
+    )
+  }
 
   return (
     <div className="space-y-5">

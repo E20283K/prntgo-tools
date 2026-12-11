@@ -31,6 +31,7 @@ import {
   type AuthStatusResponse,
   type BleedDielineHandoff,
   type ColorStudioHandoff,
+  type ExtractorHandoff,
   type FolderHandoff,
   type LabelHandoff,
   type PdfPrepHandoff,
@@ -65,6 +66,8 @@ export default function App() {
   const [authChecked, setAuthChecked] = useState(false)
   const [labelHandoff, setLabelHandoff] = useState<LabelHandoff | null>(null)
   const [printHandoff, setPrintHandoff] = useState<PrintHandoff | null>(null)
+  const [extractorHandoff, setExtractorHandoff] =
+    useState<ExtractorHandoff | null>(null)
   const [resizerHandoff, setResizerHandoff] = useState<ResizerHandoff | null>(
     null
   )
@@ -114,6 +117,11 @@ export default function App() {
   function handleSendToPrintImp(handoff: PrintHandoff) {
     setPrintHandoff(handoff)
     setActiveTab("print-imp")
+  }
+
+  function handleSendToExtractor(handoff: ExtractorHandoff) {
+    setExtractorHandoff(handoff)
+    setActiveTab("extractor")
   }
 
   function handleSendToResizer(handoff: ResizerHandoff) {
@@ -202,6 +210,7 @@ export default function App() {
                 <SelaTab
                   ready={appReady}
                   onSendToLabelImp={handleSendToLabelImp}
+                  onSendToProof={handleSendToProof}
                 />
               </div>
 
@@ -212,6 +221,7 @@ export default function App() {
                   onSendToLabelImp={handleSendToLabelImp}
                   onSendToPrintImp={handleSendToPrintImp}
                   onSendToPdfPrep={handleSendToPdfPrep}
+                  onSendToVdp={handleSendToVdp}
                   onSendToColorStudio={handleSendToColorStudio}
                   onSendToProof={handleSendToProof}
                 />
@@ -219,6 +229,8 @@ export default function App() {
 
               <div className={activeTab === "extractor" ? "block" : "hidden"}>
                 <ExtractorTab
+                  handoff={extractorHandoff}
+                  onClearHandoff={() => setExtractorHandoff(null)}
                   onSendToResizer={handleSendToResizer}
                   onSendToFolder={handleSendToFolder}
                   onSendToPdfPrep={handleSendToPdfPrep}
@@ -237,7 +249,9 @@ export default function App() {
                   onClearHandoff={() => setResizerHandoff(null)}
                   onSendToFolder={handleSendToFolder}
                   onSendToPdfPrep={handleSendToPdfPrep}
+                  onSendToVdp={handleSendToVdp}
                   onSendToColorStudio={handleSendToColorStudio}
+                  onSendToBleed={handleSendToBleed}
                   onSendToProof={handleSendToProof}
                   onSendToLabelImp={handleSendToLabelImp}
                   onSendToPrintImp={handleSendToPrintImp}
@@ -248,8 +262,10 @@ export default function App() {
                 <PdfPrepTab
                   handoff={pdfPrepHandoff}
                   onClearHandoff={() => setPdfPrepHandoff(null)}
+                  onSendToExtractor={handleSendToExtractor}
                   onSendToResizer={handleSendToResizer}
                   onSendToFolder={handleSendToFolder}
+                  onSendToVdp={handleSendToVdp}
                   onSendToColorStudio={handleSendToColorStudio}
                   onSendToBleed={handleSendToBleed}
                   onSendToProof={handleSendToProof}
@@ -264,6 +280,8 @@ export default function App() {
                   onClearHandoff={() => setColorHandoff(null)}
                   onSendToLabelImp={handleSendToLabelImp}
                   onSendToPrintImp={handleSendToPrintImp}
+                  onSendToBleed={handleSendToBleed}
+                  onSendToPdfPrep={handleSendToPdfPrep}
                   onSendToProof={handleSendToProof}
                 />
               </div>
@@ -289,6 +307,7 @@ export default function App() {
                   onSendToResizer={handleSendToResizer}
                   onSendToFolder={handleSendToFolder}
                   onSendToPdfPrep={handleSendToPdfPrep}
+                  onSendToColorStudio={handleSendToColorStudio}
                   onSendToBleed={handleSendToBleed}
                   onSendToProof={handleSendToProof}
                 />
@@ -322,6 +341,13 @@ export default function App() {
                   onOpenInVectorCraft={handleOpenInVectorCraft}
                   onSendToLabelImp={handleSendToLabelImp}
                   onSendToPrintImp={handleSendToPrintImp}
+                  onSendToResizer={handleSendToResizer}
+                  onSendToFolder={handleSendToFolder}
+                  onSendToPdfPrep={handleSendToPdfPrep}
+                  onSendToVdp={handleSendToVdp}
+                  onSendToColorStudio={handleSendToColorStudio}
+                  onSendToBleed={handleSendToBleed}
+                  onSendToProof={handleSendToProof}
                 />
               </div>
 
@@ -333,6 +359,13 @@ export default function App() {
                   onClearHandoff={() => setVectorCraftHandoff(null)}
                   onSendToLabelImp={handleSendToLabelImp}
                   onSendToPrintImp={handleSendToPrintImp}
+                  onSendToResizer={handleSendToResizer}
+                  onSendToFolder={handleSendToFolder}
+                  onSendToPdfPrep={handleSendToPdfPrep}
+                  onSendToVdp={handleSendToVdp}
+                  onSendToColorStudio={handleSendToColorStudio}
+                  onSendToBleed={handleSendToBleed}
+                  onSendToProof={handleSendToProof}
                 />
               </div>
 

@@ -44,7 +44,14 @@ export interface SelaGenerateResponse {
 export interface LabelHandoff {
   job_id: string
   filename: string
+  filenames?: string[]
   total_labels: number
+  source_label?: string
+}
+
+export interface ExtractorHandoff {
+  job_id: string
+  filename: string
   source_label?: string
 }
 
@@ -1007,6 +1014,8 @@ export interface ProofHandoff {
   source_label?: string
   sew_top_mm?: number
   sew_bottom_mm?: number
+  sew_left_mm?: number
+  sew_right_mm?: number
   fold_axis?: "none" | "horizontal" | "vertical"
 }
 

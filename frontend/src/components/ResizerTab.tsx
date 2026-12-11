@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   AlertTriangle,
   Archive,
+  Barcode,
   BookOpen,
   CheckCircle2,
+  Crop,
   Cylinder,
   Download,
   Expand,
@@ -53,6 +55,7 @@ import {
   jobCdrBundleUrl,
   jobFileUrl,
   type AnchorPoint,
+  type BleedDielineHandoff,
   type ColorStudioHandoff,
   type FolderHandoff,
   type LabelHandoff,
@@ -66,6 +69,7 @@ import {
   type ResizerMode,
   type ResizerRunResponse,
   type ResizerStitchStyle,
+  type VdpHandoff,
 } from "@/lib/api"
 
 interface ResizerTabProps {
@@ -73,7 +77,9 @@ interface ResizerTabProps {
   onClearHandoff: () => void
   onSendToFolder: (handoff: FolderHandoff) => void
   onSendToPdfPrep: (handoff: PdfPrepHandoff) => void
+  onSendToVdp: (handoff: VdpHandoff) => void
   onSendToColorStudio: (handoff: ColorStudioHandoff) => void
+  onSendToBleed: (handoff: BleedDielineHandoff) => void
   onSendToProof: (handoff: ProofHandoff) => void
   onSendToLabelImp: (handoff: LabelHandoff) => void
   onSendToPrintImp: (handoff: PrintHandoff) => void
@@ -207,7 +213,9 @@ export function ResizerTab({
   onClearHandoff,
   onSendToFolder,
   onSendToPdfPrep,
+  onSendToVdp,
   onSendToColorStudio,
+  onSendToBleed,
   onSendToProof,
   onSendToLabelImp,
   onSendToPrintImp,
@@ -1723,6 +1731,21 @@ export function ResizerTab({
                 variant="outline"
                 size="sm"
                 onClick={() => {
+                  onSendToVdp({
+                    job_id: result.job_id,
+                    filename: result.resized_files[0] || result.primary_file,
+                    source_label: `Ramka O'lchami`,
+                  })
+                }}
+              >
+                <Barcode />
+                <span>VDP →</span>
+              </Button>
+
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
                   onSendToColorStudio({
                     job_id: result.job_id,
                     filename: result.primary_file,
@@ -1732,6 +1755,24 @@ export function ResizerTab({
               >
                 <Palette />
                 <span>Rang →</span>
+              </Button>
+
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  onSendToBleed({
+                    job_id: result.job_id,
+                    filenames:
+                      result.resized_files.length > 0
+                        ? result.resized_files
+                        : [result.primary_file],
+                    source_label: `Ramka O'lchami (${result.items_count} ta)`,
+                  })
+                }}
+              >
+                <Crop />
+                <span>Bleed →</span>
               </Button>
 
               <Button
@@ -1749,6 +1790,11 @@ export function ResizerTab({
                     sew_top_mm: first && first.pad_top_mm > 0 ? first.pad_top_mm : 0,
                     sew_bottom_mm:
                       first && first.pad_bottom_mm > 0 ? first.pad_bottom_mm : 0,
+                    sew_left_mm:
+                      first && first.pad_left_mm > 0 ? first.pad_left_mm : 0,
+                    sew_right_mm:
+                      first && first.pad_right_mm > 0 ? first.pad_right_mm : 0,
+                    fold_axis: "none",
                   })
                 }}
               >

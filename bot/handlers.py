@@ -30,6 +30,19 @@ from app.config import PUBLIC_URL, get_allowed_telegram_ids
 from app.corel_converter import build_cdr_bundle_zip
 from app.jobs import get_job_output_file
 from app.services import claude_design_service, label_imp_service, print_imp_service, sela_service
+from bot.delivery import build_next_steps_kb, send_job_outputs
+from bot.file_collector import cancel_user_timer, collect_document_into_batch
+from bot.handoff_store import register_handoff, resolve_handoff
+from bot.handlers_prepress import (
+    start_bleed,
+    start_buklama,
+    start_krivoy,
+    start_proof,
+    start_ramka,
+    start_rang,
+    start_vdp,
+)
+from bot.prepress_parsers import parse_excluded_indices
 
 router = Router()
 
@@ -81,10 +94,12 @@ class LabelImpStates(StatesGroup):
     waiting_pdf = State()
     confirm_run = State()
     waiting_custom_gear = State()
+    waiting_exclude = State()
 
 
 class PrintImpStates(StatesGroup):
     waiting_front_pdf = State()
+    waiting_dieline_pdf = State()
     waiting_preset = State()
     waiting_qty = State()
 
@@ -139,9 +154,26 @@ def _cleanup_ai_staging(user_id: int) -> None:
 # ---------------------------------------------------------------------------
 def main_menu_kb() -> InlineKeyboardMarkup:
     rows = [
-        [InlineKeyboardButton(text="🏷️ Sela Etiketka (1-qadam)", callback_data="menu:sela")],
-        [InlineKeyboardButton(text="⚙️ Stiker Val Montaji (2-qadam)", callback_data="menu:label_imp")],
-        [InlineKeyboardButton(text="📄 Varaq Montaji (Ofset/Raqamli)", callback_data="menu:print_imp")],
+        [
+            InlineKeyboardButton(text="📋 Tasdiqlash Blankasi", callback_data="menu:proof"),
+            InlineKeyboardButton(text="🔧 PDF Krivoy & Audit", callback_data="menu:krivoy"),
+        ],
+        [
+            InlineKeyboardButton(text="📐 Ramka (+Tikish)", callback_data="menu:ramka"),
+            InlineKeyboardButton(text="📖 Buklama Etiketka", callback_data="menu:buklama"),
+        ],
+        [
+            InlineKeyboardButton(text="✂️ Bleed & Pichoq", callback_data="menu:bleed"),
+            InlineKeyboardButton(text="🎨 Rang Auditi", callback_data="menu:rang"),
+        ],
+        [
+            InlineKeyboardButton(text="📊 Razmer (VDP)", callback_data="menu:vdp"),
+            InlineKeyboardButton(text="🏷️ Sela Etiketka", callback_data="menu:sela"),
+        ],
+        [
+            InlineKeyboardButton(text="⚙️ Val Montaji", callback_data="menu:label_imp"),
+            InlineKeyboardButton(text="📄 Varaq Montaji", callback_data="menu:print_imp"),
+        ],
         [InlineKeyboardButton(text="✨ AI Dizayn (Claude + VectorCraft)", callback_data="menu:ai_design")],
     ]
     if PUBLIC_URL.startswith("https://"):
@@ -194,13 +226,20 @@ async def _reply_or_edit(
 async def cmd_start(message: Message, state: FSMContext) -> None:
     if message.from_user:
         _cleanup_ai_staging(message.from_user.id)
+        cancel_user_timer(message.from_user.id)
     await state.clear()
     await message.answer(
-        "👋 <b>PrintHub Poligrafiya Botiga xush kelibsiz!</b>\n\n"
+        "👋 <b>PrintGoo Poligrafiya Botiga xush kelibsiz!</b>\n\n"
+        "📎 Barcha bo'limlar <b>bir nechta PDF (albom, ketma-ket forward yoki ZIP)</b> yuklashni qo'llab-quvvatlaydi.\n\n"
         "Kerakli bo'limni tanlang yoki <code>/</code> buyrug'ini yuboring:\n"
-        "• /sela — <b>Sela Etiketka</b> (barkodli etiketka yaratish)\n"
-        "• /val — <b>Stiker Val Montaji</b> (PDF stikerni avtomatik valga terish)\n"
-        "• /varaq — <b>Varaq Montaji</b> (ofset/raqamli varaq montaji va preflight)\n"
+        "• /proof — <b>Tasdiqlash Blankasi</b> (200 DPI PNG + A4 PDF)\n"
+        "• /krivoy — <b>PDF Ustasi</b> (Krivoy, K100, Audit, Birlashtirish/Ajratish)\n"
+        "• /ramka — <b>Ramka O'lchami</b> (tikish joyi qo'shish)\n"
+        "• /buklama — <b>Buklama Etiketka</b> (Center-Fold / Loop-Fold)\n"
+        "• /bleed — <b>Bleed & Pichoq</b> (Avto-Bleed, CutContour, Dieline)\n"
+        "• /rang — <b>Rang Ustasi</b> (ranglar soni auditi va plyonkalar)\n"
+        "• /vdp — <b>Razmer & Shtrixkod</b> (<code>{{TAG}}</code> + Excel/CSV)\n"
+        "• /sela — <b>Sela Etiketka</b> | /val — <b>Val Montaji</b> | /varaq — <b>Varaq Montaji</b>\n"
         "• /ai — <b>AI Dizayn</b> (Claude + VectorCraft)\n"
         "• /cancel — joriy amalni bekor qilish",
         reply_markup=main_menu_kb(),
@@ -211,6 +250,7 @@ async def cmd_start(message: Message, state: FSMContext) -> None:
 async def cmd_cancel(message: Message, state: FSMContext) -> None:
     if message.from_user:
         _cleanup_ai_staging(message.from_user.id)
+        cancel_user_timer(message.from_user.id)
     await state.clear()
     await message.answer(
         "❌ Joriy amal bekor qilindi. Kerakli bo'limni tanlang:",
@@ -218,18 +258,73 @@ async def cmd_cancel(message: Message, state: FSMContext) -> None:
     )
 
 
+@router.message(Command("proof", "blank"))
+async def cmd_nav_proof(message: Message, state: FSMContext) -> None:
+    if message.from_user:
+        _cleanup_ai_staging(message.from_user.id)
+    await start_proof(message, state)
+
+
+@router.message(Command("krivoy", "fix", "pdf"))
+async def cmd_nav_krivoy(message: Message, state: FSMContext) -> None:
+    if message.from_user:
+        _cleanup_ai_staging(message.from_user.id)
+    await start_krivoy(message, state)
+
+
+@router.message(Command("ramka", "resize"))
+async def cmd_nav_ramka(message: Message, state: FSMContext) -> None:
+    if message.from_user:
+        _cleanup_ai_staging(message.from_user.id)
+    await start_ramka(message, state)
+
+
+@router.message(Command("buklama", "fold"))
+async def cmd_nav_buklama(message: Message, state: FSMContext) -> None:
+    if message.from_user:
+        _cleanup_ai_staging(message.from_user.id)
+    await start_buklama(message, state)
+
+
+@router.message(Command("bleed", "pichoq"))
+async def cmd_nav_bleed(message: Message, state: FSMContext) -> None:
+    if message.from_user:
+        _cleanup_ai_staging(message.from_user.id)
+    await start_bleed(message, state)
+
+
+@router.message(Command("rang", "color"))
+async def cmd_nav_rang(message: Message, state: FSMContext) -> None:
+    if message.from_user:
+        _cleanup_ai_staging(message.from_user.id)
+    await start_rang(message, state)
+
+
+@router.message(Command("vdp", "razmer"))
+async def cmd_nav_vdp(message: Message, state: FSMContext) -> None:
+    if message.from_user:
+        _cleanup_ai_staging(message.from_user.id)
+    await start_vdp(message, state)
+
+
 @router.message(Command("sela"))
 async def cmd_sela(message: Message, state: FSMContext) -> None:
+    if message.from_user:
+        _cleanup_ai_staging(message.from_user.id)
     await _start_sela(message, state)
 
 
 @router.message(Command("val", "label"))
 async def cmd_label_imp(message: Message, state: FSMContext) -> None:
+    if message.from_user:
+        _cleanup_ai_staging(message.from_user.id)
     await _start_label_imp(message, state)
 
 
 @router.message(Command("varaq", "print"))
 async def cmd_print_imp(message: Message, state: FSMContext) -> None:
+    if message.from_user:
+        _cleanup_ai_staging(message.from_user.id)
     await _start_print_imp(message, state)
 
 
@@ -242,11 +337,18 @@ async def cmd_ai_design(message: Message, state: FSMContext) -> None:
 async def cb_home(call: CallbackQuery, state: FSMContext) -> None:
     if call.from_user:
         _cleanup_ai_staging(call.from_user.id)
+        cancel_user_timer(call.from_user.id)
     await state.clear()
-    await call.message.edit_text(
-        "🏠 <b>Bosh menyu</b> — kerakli asbobni tanlang:",
-        reply_markup=main_menu_kb(),
-    )
+    try:
+        await call.message.edit_text(
+            "🏠 <b>Bosh menyu</b> — kerakli asbobni tanlang:",
+            reply_markup=main_menu_kb(),
+        )
+    except Exception:
+        await call.message.answer(
+            "🏠 <b>Bosh menyu</b> — kerakli asbobni tanlang:",
+            reply_markup=main_menu_kb(),
+        )
     await call.answer()
 
 
@@ -351,17 +453,13 @@ async def _finish_sela_manual(target_msg: Message, state: FSMContext, qty: int) 
             ],
         )
         pdf_path = get_job_output_file(res["job_id"], res["output_file"])
-        kb = InlineKeyboardMarkup(
-            inline_keyboard=[
-                [
-                    InlineKeyboardButton(
-                        text="⚙️ Keyingi qadam: Valga joylashtirish →",
-                        callback_data=f"handoff:{res['job_id']}:{res['output_file']}",
-                    )
-                ],
-                [InlineKeyboardButton(text="🏠 Bosh menyu", callback_data="menu:home")],
-            ]
+        token = register_handoff(
+            res["job_id"],
+            [res["output_file"]],
+            source_tool="sela",
+            label="Sela Etiketka",
         )
+        kb = build_next_steps_kb(token, "sela")
         await wait_msg.delete()
         await target_msg.answer_document(
             FSInputFile(str(pdf_path)),
@@ -369,7 +467,7 @@ async def _finish_sela_manual(target_msg: Message, state: FSMContext, qty: int) 
                 f"✅ <b>Sela A4 PDF tayyor!</b>\n"
                 f"• Jami stiker: {res['total_labels']} dona\n"
                 f"• Sahifalar: {res['page_count']} ta A4\n\n"
-                f"👇 1 tugma bilan <b>Val Montaji</b>ga o'tkazishingiz mumkin:"
+                f"👇 1 tugma bilan <b>Val Montaji</b> yoki <b>Tasdiqlash Blankasi</b>ga o'tkazishingiz mumkin:"
             ),
             reply_markup=kb,
         )
@@ -420,17 +518,13 @@ async def sela_got_csv(message: Message, state: FSMContext) -> None:
             csv_filename=doc.file_name,
         )
         pdf_path = get_job_output_file(res["job_id"], res["output_file"])
-        kb = InlineKeyboardMarkup(
-            inline_keyboard=[
-                [
-                    InlineKeyboardButton(
-                        text="⚙️ Keyingi qadam: Valga joylashtirish →",
-                        callback_data=f"handoff:{res['job_id']}:{res['output_file']}",
-                    )
-                ],
-                [InlineKeyboardButton(text="🏠 Bosh menyu", callback_data="menu:home")],
-            ]
+        token = register_handoff(
+            res["job_id"],
+            [res["output_file"]],
+            source_tool="sela",
+            label="Sela CSV",
         )
+        kb = build_next_steps_kb(token, "sela")
         await wait_msg.delete()
         await message.answer_document(
             FSInputFile(str(pdf_path)),
@@ -463,17 +557,91 @@ async def cb_handoff_to_label_imp(call: CallbackQuery, state: FSMContext) -> Non
 
 
 # ---------------------------------------------------------------------------
-# 2. LABEL IMPOSITION FLOW
+# 2. LABEL IMPOSITION FLOW (MULTI-FILE + STICKER EXCLUSION)
 # ---------------------------------------------------------------------------
 async def _start_label_imp(event: Message | CallbackQuery, state: FSMContext) -> None:
+    if event.from_user:
+        cancel_user_timer(event.from_user.id)
     await state.clear()
     await state.set_state(LabelImpStates.waiting_pdf)
     await _reply_or_edit(
         event,
         "⚙️ <b>Stiker Val Montaji (Flexo / Gear)</b>\n\n"
-        "📎 Istalgan stiker PDF faylini yuboring (bitta stiker, ko'p betli PDF yoki Sela A4 varag'i).",
+        "📎 1 ta yoki bir nechta stiker PDF faylini yuboring "
+        "(albom, ketma-ket forward, ko'p betli PDF, Sela A4 yoki ZIP arxiv).",
         reply_markup=cancel_kb(),
     )
+
+
+def _format_label_imp_confirm(
+    title: str,
+    designs: list[Dict[str, Any]],
+    excluded_indices: list[int],
+) -> tuple[str, InlineKeyboardMarkup]:
+    excl_set = set(excluded_indices)
+    active_count = len(designs) - len(excl_set)
+    lines = [
+        f"⚙️ <b>{html.escape(title)}</b> — {active_count} / {len(designs)} ta stiker tanlangan:"
+    ]
+    for idx, d in enumerate(designs[:12]):
+        num = idx + 1
+        mark = "❌" if idx in excl_set else "✅"
+        name = html.escape(str(d.get("display_name") or f"#{num}"))
+        lines.append(
+            f"{mark} <b>{num}.</b> {name} — {d['width_mm']}×{d['length_mm']} mm → "
+            f"<b>{d['recommended_gear']} val</b> ({d['recommended_copies']}x)"
+        )
+    if len(designs) > 12:
+        lines.append(f"<i>... va yana {len(designs) - 12} ta stiker</i>")
+    if excl_set:
+        removed_nums = ", ".join(str(i + 1) for i in sorted(excl_set))
+        lines.append(f"\n🗑 Olib tashlanganlar: <code>{removed_nums}</code>")
+
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            InlineKeyboardButton(
+                text=f"✅ Avtomatik joylashtirish ({active_count} ta)",
+                callback_data="limp:auto",
+            )
+        ],
+        [InlineKeyboardButton(text="🔧 Val raqamini qo'lda kiritish", callback_data="limp:custom")],
+    ]
+    if len(designs) > 1:
+        excl_row = [InlineKeyboardButton(text="🗑 Stiker olib tashlash", callback_data="limp:exclude")]
+        if excl_set:
+            excl_row.append(InlineKeyboardButton(text="♻️ Tiklash", callback_data="limp:restore"))
+        rows.append(excl_row)
+    rows.append([InlineKeyboardButton(text="🏠 Bosh menyu", callback_data="menu:home")])
+    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def enter_label_imp_from_files(
+    target_msg: Message,
+    state: FSMContext,
+    job_id: str,
+    filenames: list[str],
+) -> None:
+    wait_msg = await target_msg.answer("🔍 PDF stikerlar tahlil qilinmoqda...")
+    try:
+        info = await asyncio.to_thread(
+            label_imp_service.inspect_pdf_sources,
+            from_job_id=job_id,
+            from_filenames=filenames,
+        )
+        designs = info["designs"]
+        title = f"{len(filenames)} ta PDF" if len(filenames) > 1 else filenames[0]
+        await state.update_data(
+            src_job_id=job_id,
+            src_filenames=filenames,
+            src_title=title,
+            limp_designs=designs,
+            limp_excluded=[],
+        )
+        await state.set_state(LabelImpStates.confirm_run)
+        text, kb = _format_label_imp_confirm(title, designs, [])
+        await wait_msg.edit_text(text, reply_markup=kb)
+    except Exception as e:
+        await wait_msg.edit_text(f"❌ Xatolik: {html.escape(str(e))}", reply_markup=cancel_kb())
 
 
 @router.callback_query(F.data == "menu:label_imp")
@@ -483,77 +651,95 @@ async def cb_label_imp_start(call: CallbackQuery, state: FSMContext) -> None:
 
 @router.message(LabelImpStates.waiting_pdf, F.document)
 async def label_imp_got_pdf(message: Message, state: FSMContext) -> None:
-    doc = message.document
-    if not (doc.file_name or "").lower().endswith(".pdf"):
-        await message.answer("Iltimos, faqat .pdf fayl yuboring.")
-        return
-
-    wait_msg = await message.answer("🔍 PDF tahlil qilinmoqda...")
-    try:
-        buf = io.BytesIO()
-        await message.bot.download(doc, destination=buf)
-        raw = buf.getvalue()
-
-        with tempfile.TemporaryDirectory() as td:
-            p = Path(td) / (Path(doc.file_name).name)
-            p.write_bytes(raw)
-            info = await asyncio.to_thread(label_imp_service.inspect_pdf_file, p)
-
-        # Save raw bytes to a temp job input so we don't keep large bytes in FSM memory
-        tmp_job_id, tmp_dir = label_imp_service.create_job("tg_tmp")
-        saved_name = Path(doc.file_name).name
-        (tmp_dir / "outputs" / saved_name).write_bytes(raw)
-
-        await state.update_data(src_job_id=tmp_job_id, src_filename=saved_name)
-        await state.set_state(LabelImpStates.confirm_run)
-
-        lines = [f"📄 <b>{doc.file_name}</b> — {info['design_count']} ta stiker aniqlandi:"]
-        for d in info["designs"][:8]:
-            lines.append(
-                f"• {d['width_mm']}×{d['length_mm']} mm → <b>{d['recommended_gear']} val</b> ({d['recommended_copies']}x)"
-            )
-        if info["design_count"] > 8:
-            lines.append(f"... va yana {info['design_count'] - 8} ta stiker")
-
-        kb = InlineKeyboardMarkup(
-            inline_keyboard=[
-                [InlineKeyboardButton(text="✅ Avtomatik joylashtirish", callback_data="limp:auto")],
-                [InlineKeyboardButton(text="🔧 Val raqamini qo'lda kiritish", callback_data="limp:custom")],
-                [InlineKeyboardButton(text="🏠 Bosh menyu", callback_data="menu:home")],
-            ]
-        )
-        await wait_msg.edit_text("\n".join(lines), reply_markup=kb)
-    except Exception as e:
-        await wait_msg.edit_text(f"❌ Xatolik: {e}", reply_markup=cancel_kb())
+    await collect_document_into_batch(
+        message,
+        state,
+        tool_key="val",
+        tool_title="Stiker Val Montaji",
+    )
 
 
 async def _send_label_imp_result(target_msg: Message, wait_msg: Message, res: Dict[str, Any]) -> None:
     lines = ["✅ <b>Val Montaji tayyor!</b>"]
     for d in res["designs"][:6]:
         lines.append(
-            f"• {d['design_name']}: <b>{d['gear']} val</b> ({d['copies']}x) | "
+            f"• {html.escape(str(d['design_name']))}: <b>{d['gear']} val</b> ({d['copies']}x) | "
             f"Film: {d['film_length_mm']} mm | Ranglar: {', '.join(d['colors'])}"
         )
     if len(res["designs"]) > 6:
         lines.append(f"... jami {len(res['designs'])} ta dizayn")
 
+    job_id = res["job_id"]
+    out_names = [f["filename"] for f in res["output_files"]]
+    indiv_paths = [get_job_output_file(job_id, fn) for fn in out_names]
+    zip_path = get_job_output_file(job_id, res["zip_file"]) if res.get("zip_file") else None
+    token = register_handoff(
+        job_id,
+        out_names,
+        zip_file=res.get("zip_file"),
+        source_tool="val",
+        label="Val Montaji",
+    )
+
     await wait_msg.delete()
-    kb = cdr_result_kb(res["job_id"])
-    if res.get("zip_file"):
-        zp = get_job_output_file(res["job_id"], res["zip_file"])
-        await target_msg.answer_document(
-            FSInputFile(str(zp)),
-            caption="\n".join(lines),
-            reply_markup=kb,
-        )
-    else:
-        for f in res["output_files"]:
-            fp = get_job_output_file(res["job_id"], f["filename"])
-            await target_msg.answer_document(
-                FSInputFile(str(fp)),
-                caption="\n".join(lines),
-                reply_markup=kb,
-            )
+    await send_job_outputs(
+        target_msg,
+        caption="\n".join(lines),
+        individual_paths=indiv_paths,
+        zip_path=zip_path,
+        token=token,
+        current_tool="val",
+        allow_cdr=True,
+    )
+
+
+def _active_selected_indices(data: Dict[str, Any]) -> list[int] | None:
+    designs = data.get("limp_designs") or []
+    excluded = set(data.get("limp_excluded") or [])
+    if not excluded:
+        return None
+    kept = [i for i in range(len(designs)) if i not in excluded]
+    if not kept:
+        raise ValueError("Montaj uchun kamida bitta stiker qoldiring.")
+    return kept
+
+
+@router.callback_query(LabelImpStates.confirm_run, F.data == "limp:exclude")
+async def cb_limp_exclude(call: CallbackQuery, state: FSMContext) -> None:
+    await state.set_state(LabelImpStates.waiting_exclude)
+    await call.message.answer(
+        "🗑 Olib tashlamoqchi bo'lgan stikerlar tartib raqamlarini yozing (masalan: <code>2 5</code> yoki <code>-3 -7</code>):",
+        reply_markup=cancel_kb(),
+    )
+    await call.answer()
+
+
+@router.message(LabelImpStates.waiting_exclude)
+async def limp_got_exclude(message: Message, state: FSMContext) -> None:
+    data = await state.get_data()
+    designs = data.get("limp_designs") or []
+    new_excl = parse_excluded_indices(message.text or "", len(designs))
+    if not new_excl:
+        await message.answer(f"Iltimos, 1 dan {len(designs)} gacha tartib raqam(lar) yozing (masalan: <code>2 4</code>):")
+        return
+    merged = sorted(set(data.get("limp_excluded") or []) | set(new_excl))
+    if len(merged) >= len(designs):
+        await message.answer("⚠️ Barcha stikerlarni olib tashlab bo'lmaydi — kamida 1 tasi qolishi kerak.")
+        return
+    await state.update_data(limp_excluded=merged)
+    await state.set_state(LabelImpStates.confirm_run)
+    text, kb = _format_label_imp_confirm(data.get("src_title", "PDF"), designs, merged)
+    await message.answer(text, reply_markup=kb)
+
+
+@router.callback_query(LabelImpStates.confirm_run, F.data == "limp:restore")
+async def cb_limp_restore(call: CallbackQuery, state: FSMContext) -> None:
+    data = await state.get_data()
+    designs = data.get("limp_designs") or []
+    await state.update_data(limp_excluded=[])
+    text, kb = _format_label_imp_confirm(data.get("src_title", "PDF"), designs, [])
+    await call.message.edit_text(text, reply_markup=kb)
+    await call.answer("Barcha stikerlar tiklandi")
 
 
 @router.callback_query(LabelImpStates.confirm_run, F.data == "limp:auto")
@@ -562,16 +748,19 @@ async def cb_limp_auto(call: CallbackQuery, state: FSMContext) -> None:
     await call.answer()
     wait_msg = await call.message.edit_text("⏳ Valga joylashtirilmoqda...")
     try:
+        sel = _active_selected_indices(data)
         res = await asyncio.to_thread(
             label_imp_service.run_label_imposition_job,
             from_job_id=data["src_job_id"],
-            from_filename=data["src_filename"],
+            from_filenames=data.get("src_filenames"),
+            from_filename=data.get("src_filename"),
             combine_same_gear=True,
+            selected_indices=sel,
         )
         await _send_label_imp_result(call.message, wait_msg, res)
         await state.clear()
     except Exception as e:
-        await wait_msg.edit_text(f"❌ Xatolik: {e}", reply_markup=cancel_kb())
+        await wait_msg.edit_text(f"❌ Xatolik: {html.escape(str(e))}", reply_markup=cancel_kb())
 
 
 @router.callback_query(LabelImpStates.confirm_run, F.data == "limp:custom")
@@ -586,7 +775,7 @@ async def cb_limp_custom(call: CallbackQuery, state: FSMContext) -> None:
 
 @router.message(LabelImpStates.waiting_custom_gear)
 async def limp_got_custom_gear(message: Message, state: FSMContext) -> None:
-    parts = message.text.strip().split()
+    parts = (message.text or "").strip().split()
     if not parts or not parts[0].isdigit():
         await message.answer("Iltimos, val raqamini kiriting (masalan: 59):")
         return
@@ -595,32 +784,93 @@ async def limp_got_custom_gear(message: Message, state: FSMContext) -> None:
     data = await state.get_data()
     wait_msg = await message.answer(f"⏳ {gear}-valga joylashtirilmoqda...")
     try:
+        sel = _active_selected_indices(data)
         res = await asyncio.to_thread(
             label_imp_service.run_label_imposition_job,
             from_job_id=data["src_job_id"],
-            from_filename=data["src_filename"],
+            from_filenames=data.get("src_filenames"),
+            from_filename=data.get("src_filename"),
             custom_gear=gear,
             custom_copies=copies,
             combine_same_gear=True,
+            selected_indices=sel,
         )
         await _send_label_imp_result(message, wait_msg, res)
         await state.clear()
     except Exception as e:
-        await wait_msg.edit_text(f"❌ Xatolik: {e}", reply_markup=cancel_kb())
+        await wait_msg.edit_text(f"❌ Xatolik: {html.escape(str(e))}", reply_markup=cancel_kb())
 
 
 # ---------------------------------------------------------------------------
-# 3. PRINT IMPOSITION (SHEET) FLOW
+# 3. PRINT IMPOSITION (SHEET) FLOW (MULTI-FILE + OPTIONAL DIELINE)
 # ---------------------------------------------------------------------------
 async def _start_print_imp(event: Message | CallbackQuery, state: FSMContext) -> None:
+    if event.from_user:
+        cancel_user_timer(event.from_user.id)
     await state.clear()
     await state.set_state(PrintImpStates.waiting_front_pdf)
     await _reply_or_edit(
         event,
         "📄 <b>Varaq Montaji (Ofset / Raqamli)</b>\n\n"
-        "📎 Dizayn PDF faylini yuboring (avtomatik Preflight + o'lcham aniqlanadi).",
+        "📎 1 ta yoki bir nechta Oldi (Front) dizayn PDF faylini yuboring "
+        "(albom, ketma-ket forward yoki ZIP — avtomatik Preflight + o'lcham aniqlanadi).",
         reply_markup=cancel_kb(),
     )
+
+
+async def enter_print_imp_from_files(
+    target_msg: Message,
+    state: FSMContext,
+    job_id: str,
+    filenames: list[str],
+    dieline_filename: str | None = None,
+) -> None:
+    wait_msg = await target_msg.answer("🔍 Preflight tahlil qilinmoqda...")
+    try:
+        fronts = []
+        for fn in filenames:
+            p = get_job_output_file(job_id, fn)
+            fronts.append((p.name, p.read_bytes()))
+        dieline_tuple = None
+        if dieline_filename:
+            dp = get_job_output_file(job_id, dieline_filename)
+            dieline_tuple = (dp.name, dp.read_bytes())
+
+        preflight = await asyncio.to_thread(
+            print_imp_service.run_preflight_analysis,
+            fronts,
+            dieline_tuple,
+        )
+
+        await state.update_data(
+            src_job_id=job_id,
+            src_filenames=filenames,
+            dieline_job_id=job_id if dieline_filename else None,
+            dieline_filename=dieline_filename,
+        )
+        await state.set_state(PrintImpStates.waiting_preset)
+
+        rows = []
+        for k, p in print_imp_service.PRESETS.items():
+            star = "⭐ " if (dieline_filename and k == "packaging_50x35") else ""
+            rows.append([InlineKeyboardButton(text=f"{star}{p['name']}", callback_data=f"ppreset:{k}")])
+        if not dieline_filename:
+            rows.append([InlineKeyboardButton(text="✂️ Pichoq (Dieline) PDF qo'shish (ixtiyoriy)", callback_data="pp:add_dieline")])
+        rows.append([InlineKeyboardButton(text="🏠 Bosh menyu", callback_data="menu:home")])
+
+        colors_str = ", ".join(c["name"] for c in preflight["colors"]) or "-"
+        dl_line = f"\n• Pichoq (Dieline): <code>{html.escape(dieline_filename)}</code>" if dieline_filename else ""
+        await wait_msg.edit_text(
+            f"🔍 <b>Preflight natijasi ({len(filenames)} ta fayl):</b>\n"
+            f"• O'lcham: <b>{preflight['trim_box_mm'][0]}×{preflight['trim_box_mm'][1]} mm</b>\n"
+            f"• Bleed: {preflight['detected_bleed_mm']} mm | Ranglar: {html.escape(colors_str)}"
+            f"{dl_line}\n"
+            f"• Ogohlantirishlar: {preflight['warning_count']} | Xatolar: {preflight['error_count']}\n\n"
+            f"Qog'oz shablonini tanlang:",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+        )
+    except Exception as e:
+        await wait_msg.edit_text(f"❌ Xatolik: {html.escape(str(e))}", reply_markup=cancel_kb())
 
 
 @router.callback_query(F.data == "menu:print_imp")
@@ -630,46 +880,47 @@ async def cb_print_imp_start(call: CallbackQuery, state: FSMContext) -> None:
 
 @router.message(PrintImpStates.waiting_front_pdf, F.document)
 async def print_imp_got_pdf(message: Message, state: FSMContext) -> None:
+    await collect_document_into_batch(
+        message,
+        state,
+        tool_key="varaq",
+        tool_title="Varaq Montaji",
+    )
+
+
+@router.callback_query(PrintImpStates.waiting_preset, F.data == "pp:add_dieline")
+async def cb_print_add_dieline(call: CallbackQuery, state: FSMContext) -> None:
+    await state.set_state(PrintImpStates.waiting_dieline_pdf)
+    await call.message.edit_text(
+        "✂️ Endi <b>Pichoq (Dieline) PDF</b> faylini yuboring:",
+        reply_markup=cancel_kb(),
+    )
+    await call.answer()
+
+
+@router.message(PrintImpStates.waiting_dieline_pdf, F.document)
+async def print_imp_got_dieline(message: Message, state: FSMContext) -> None:
     doc = message.document
     if not (doc.file_name or "").lower().endswith(".pdf"):
-        await message.answer("Iltimos, faqat .pdf fayl yuboring.")
+        await message.answer("Iltimos, pichoq uchun .pdf fayl yuboring.")
         return
+    data = await state.get_data()
+    buf = io.BytesIO()
+    await message.bot.download(doc, destination=buf)
+    dl_name = Path(doc.file_name).name
 
-    wait_msg = await message.answer("🔍 Preflight tahlil qilinmoqda...")
-    try:
-        buf = io.BytesIO()
-        await message.bot.download(doc, destination=buf)
-        raw = buf.getvalue()
-
-        preflight = await asyncio.to_thread(
-            print_imp_service.run_preflight_analysis,
-            [(doc.file_name, raw)],
-        )
-
-        tmp_job_id, tmp_dir = print_imp_service.create_job("tg_ptmp")
-        saved_name = Path(doc.file_name).name
-        (tmp_dir / "outputs" / saved_name).write_bytes(raw)
-
-        await state.update_data(src_job_id=tmp_job_id, src_filename=saved_name)
-        await state.set_state(PrintImpStates.waiting_preset)
-
-        rows = [
-            [InlineKeyboardButton(text=p["name"], callback_data=f"ppreset:{k}")]
-            for k, p in print_imp_service.PRESETS.items()
-        ]
-        rows.append([InlineKeyboardButton(text="🏠 Bosh menyu", callback_data="menu:home")])
-
-        colors_str = ", ".join(c["name"] for c in preflight["colors"]) or "-"
-        await wait_msg.edit_text(
-            f"🔍 <b>Preflight natijasi:</b>\n"
-            f"• O'lcham: {preflight['trim_box_mm'][0]}×{preflight['trim_box_mm'][1]} mm\n"
-            f"• Bleed: {preflight['detected_bleed_mm']} mm | Ranglar: {colors_str}\n"
-            f"• Ogohlantirishlar: {preflight['warning_count']} | Xatolar: {preflight['error_count']}\n\n"
-            f"Qog'oz shablonini tanlang:",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
-        )
-    except Exception as e:
-        await wait_msg.edit_text(f"❌ Xatolik: {e}", reply_markup=cancel_kb())
+    # Save dieline into src job outputs so single job_id resolves cleanly
+    src_job_id = data["src_job_id"]
+    src_out_dir = get_job_output_file(src_job_id, data["src_filenames"][0]).parent
+    dl_local = f"dieline_{dl_name}"
+    (src_out_dir / dl_local).write_bytes(buf.getvalue())
+    await enter_print_imp_from_files(
+        message,
+        state,
+        src_job_id,
+        list(data["src_filenames"]),
+        dieline_filename=dl_local,
+    )
 
 
 @router.callback_query(PrintImpStates.waiting_preset, F.data.startswith("ppreset:"))
@@ -696,11 +947,21 @@ async def _finish_print_imp(target_msg: Message, state: FSMContext, qty: int) ->
     preset = print_imp_service.PRESETS[data["preset_key"]]
     wait_msg = await target_msg.answer("⏳ Varaq montaji bajarilmoqda...")
     try:
-        src_path = get_job_output_file(data["src_job_id"], data["src_filename"])
-        raw = src_path.read_bytes()
+        src_job_id = data["src_job_id"]
+        filenames = data.get("src_filenames") or ([data["src_filename"]] if data.get("src_filename") else [])
+        fronts = []
+        for fn in filenames:
+            p = get_job_output_file(src_job_id, fn)
+            fronts.append((p.name, p.read_bytes()))
+        dieline_tuple = None
+        if data.get("dieline_filename"):
+            dp = get_job_output_file(data.get("dieline_job_id") or src_job_id, data["dieline_filename"])
+            dieline_tuple = (dp.name, dp.read_bytes())
+
         res = await asyncio.to_thread(
             print_imp_service.run_print_imposition_job,
-            front_files=[(src_path.name, raw)],
+            front_files=fronts,
+            dieline_file=dieline_tuple,
             sheet_w_mm=preset["sheet_w"],
             sheet_h_mm=preset["sheet_h"],
             gripper_mm=preset["gripper"],
@@ -718,45 +979,73 @@ async def _finish_print_imp(target_msg: Message, state: FSMContext, qty: int) ->
             f"• Aylantirish: {res['rotation']}°\n"
             f"• Bosiladigan listlar: <b>{res['calculated_sheets']} list</b>"
         )
+        out_job_id = res["job_id"]
+        out_names = [f["filename"] for f in res["output_files"]]
+        indiv_paths = [get_job_output_file(out_job_id, fn) for fn in out_names]
+        zip_path = get_job_output_file(out_job_id, res["zip_file"]) if res.get("zip_file") else None
+        token = register_handoff(
+            out_job_id,
+            out_names,
+            zip_file=res.get("zip_file"),
+            source_tool="varaq",
+            label="Varaq Montaji",
+        )
         await wait_msg.delete()
-        target_file = res["zip_file"] or res["output_files"][0]["filename"]
-        out_path = get_job_output_file(res["job_id"], target_file)
-        await target_msg.answer_document(
-            FSInputFile(str(out_path)),
+        await send_job_outputs(
+            target_msg,
             caption=caption,
-            reply_markup=cdr_result_kb(res["job_id"]),
+            individual_paths=indiv_paths,
+            zip_path=zip_path,
+            token=token,
+            current_tool="varaq",
+            allow_cdr=True,
         )
         await state.clear()
     except Exception as e:
-        await wait_msg.edit_text(f"❌ Xatolik: {e}", reply_markup=cancel_kb())
+        await wait_msg.edit_text(f"❌ Xatolik: {html.escape(str(e))}", reply_markup=cancel_kb())
+
+
+async def _send_cdr_bundle_for_job(call: CallbackQuery, job_id: str, version: int, ask_flag: bool) -> None:
+    await call.answer(f"CDR (v{version}) paket tayyorlanmoqda...")
+    zip_bytes, zip_name = await asyncio.to_thread(
+        build_cdr_bundle_zip,
+        job_id=job_id,
+        target_version=version,
+        ask_version=ask_flag,
+    )
+    mode_note = f"versiyani so'raydi (standart: v{version})" if ask_flag else f"Version {version}"
+    await call.message.answer_document(
+        BufferedInputFile(zip_bytes, filename=zip_name),
+        caption=(
+            f"🟢 <b>CorelDRAW (.cdr) Avto-Konverter Paketi ({mode_note})</b>\n\n"
+            f"1️⃣ ZIP arxivni kompyuterda papkaga chiqaring.\n"
+            f"2️⃣ Ichidagi <code>1_Bosishda_CDR_v{version}_Qilish.vbs</code> faylini 2 marta bosing — "
+            f"CorelDRAW avtomatik ochilib, <b>.cdr (v{version})</b> faylni saqlab beradi!"
+        ),
+        reply_markup=main_menu_kb(),
+    )
+
+
+@router.callback_query(F.data.startswith("cdr_t:"))
+async def cb_send_cdr_bundle_by_token(call: CallbackQuery) -> None:
+    try:
+        _, token, ver_str, ask_str = call.data.split(":", 3)
+        payload = resolve_handoff(token)
+        if not payload:
+            await call.answer("Fayllar muddati tugagan (TTL).", show_alert=True)
+            return
+        await _send_cdr_bundle_for_job(call, str(payload["job_id"]), int(ver_str), ask_str == "1")
+    except Exception as e:
+        await call.message.answer(f"❌ CDR paket yaratishda xatolik: {html.escape(str(e))}")
 
 
 @router.callback_query(F.data.startswith("cdr:"))
 async def cb_send_cdr_bundle(call: CallbackQuery) -> None:
     try:
         _, job_id, ver_str, ask_str = call.data.split(":", 3)
-        version = int(ver_str)
-        ask_flag = ask_str == "1"
-        await call.answer(f"CDR (v{version}) paket tayyorlanmoqda...")
-        zip_bytes, zip_name = await asyncio.to_thread(
-            build_cdr_bundle_zip,
-            job_id=job_id,
-            target_version=version,
-            ask_version=ask_flag,
-        )
-        mode_note = f"versiyani so'raydi (standart: v{version})" if ask_flag else f"Version {version}"
-        await call.message.answer_document(
-            BufferedInputFile(zip_bytes, filename=zip_name),
-            caption=(
-                f"🟢 <b>CorelDRAW (.cdr) Avto-Konverter Paketi ({mode_note})</b>\n\n"
-                f"1️⃣ ZIP arxivni kompyuterda papkaga chiqaring.\n"
-                f"2️⃣ Ichidagi <code>1_Bosishda_CDR_v{version}_Qilish.vbs</code> faylini 2 marta bosing — "
-                f"CorelDRAW avtomatik ochilib, <b>.cdr (v{version})</b> faylni saqlab beradi!"
-            ),
-            reply_markup=main_menu_kb(),
-        )
+        await _send_cdr_bundle_for_job(call, job_id, int(ver_str), ask_str == "1")
     except Exception as e:
-        await call.message.answer(f"❌ CDR paket yaratishda xatolik: {e}")
+        await call.message.answer(f"❌ CDR paket yaratishda xatolik: {html.escape(str(e))}")
 
 
 @router.callback_query(PrintImpStates.waiting_qty, F.data.startswith("pqty:"))
@@ -1154,57 +1443,30 @@ async def _execute_bot_ai_design(target_msg: Message, state: FSMContext, user_id
                 caption=f"🎨 <b>VectorCraft standart fayli:</b> <code>{html.escape(vc_file)}</code>",
             )
 
-        # 2. Send all generated .pdf files (single or multi-PDF batch)
+        # 2. Send all generated .pdf files via multi-file delivery + safe short-token handoffs
         if pdf_files:
-            total_pdfs = len(pdf_files)
-            for idx_pf, pf in enumerate(pdf_files, start=1):
-                is_last = idx_pf == total_pdfs
-                pdf_path = get_job_output_file(job_id, pf)
-                buttons = [
-                    [
-                        InlineKeyboardButton(
-                            text="⚙️ Val Montajiga joylashtirish →",
-                            callback_data=f"handoff:{job_id}:{pf}",
-                        )
-                    ]
-                ]
-                if is_last:
-                    buttons.append(
-                        [
-                            InlineKeyboardButton(
-                                text="🟢 CorelDRAW (.cdr v18 / X8) Paket",
-                                callback_data=f"cdr:{job_id}:18:0",
-                            )
-                        ]
-                    )
-                    buttons.append([InlineKeyboardButton(text="🏠 Bosh menyu", callback_data="menu:home")])
-
-                if total_pdfs > 1:
-                    cap = f"✅ <b>PDF ({idx_pf}/{total_pdfs}):</b> <code>{html.escape(pf)}</code>"
-                    if is_last:
-                        cap += f" ({res.get('duration_sec', 0)} s)"
-                        if safe_summary:
-                            cap += f"\n\n💬 <b>Claude hisoboti:</b>\n{safe_summary}"
-                else:
-                    cap = (
-                        f"✅ <b>AI Dizayn PDF tayyor!</b> ({res.get('duration_sec', 0)} s)\n\n"
-                        + (f"💬 <b>Claude hisoboti:</b>\n{safe_summary}" if safe_summary else "")
-                    )
-
-                await target_msg.answer_document(
-                    FSInputFile(str(pdf_path)),
-                    caption=cap,
-                    reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
-                )
-
-            # In multi-PDF batch mode, also send the combined ZIP archive for 1-click download
-            if total_pdfs > 1 and zip_file:
-                zip_path = get_job_output_file(job_id, zip_file)
-                if zip_path.is_file():
-                    await target_msg.answer_document(
-                        FSInputFile(str(zip_path)),
-                        caption=f"📦 <b>Barcha {total_pdfs} ta vektorli PDF (ZIP arxiv):</b> <code>{html.escape(zip_file)}</code>",
-                    )
+            pdf_paths = [get_job_output_file(job_id, pf) for pf in pdf_files]
+            zip_path = get_job_output_file(job_id, zip_file) if zip_file else None
+            token = register_handoff(
+                job_id,
+                pdf_files,
+                zip_file=zip_file,
+                source_tool="ai",
+                label=f"AI Dizayn ({len(pdf_files)} ta PDF)",
+            )
+            cap = (
+                f"✅ <b>AI Dizayn tayyor ({len(pdf_files)} ta PDF, {res.get('duration_sec', 0)} s)!</b>"
+                + (f"\n\n💬 <b>Claude hisoboti:</b>\n{safe_summary}" if safe_summary else "")
+            )
+            await send_job_outputs(
+                target_msg,
+                caption=cap,
+                individual_paths=pdf_paths,
+                zip_path=zip_path if (zip_path and zip_path.is_file()) else None,
+                token=token,
+                current_tool="ai",
+                allow_cdr=True,
+            )
         else:
             await target_msg.answer(
                 f"ℹ️ <b>Claude javobi:</b>\n{safe_summary or 'Fayl yaratilmadi.'}",

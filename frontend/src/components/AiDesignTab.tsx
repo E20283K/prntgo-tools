@@ -6,12 +6,16 @@ import {
   type ClipboardEvent,
 } from "react"
 import {
+  Barcode,
   BookOpen,
   Bot,
   CheckCircle2,
+  Crop,
   Cylinder,
   Download,
+  Expand,
   ExternalLink,
+  FileCheck2,
   FileCode2,
   FileText,
   FolderArchive,
@@ -19,6 +23,7 @@ import {
   KeyRound,
   LayoutGrid,
   Loader2,
+  Palette,
   PenTool,
   Plus,
   RefreshCw,
@@ -59,8 +64,15 @@ import {
   type AiDesignStatusResponse,
   type AiSkillDetail,
   type AiSkillSummary,
+  type BleedDielineHandoff,
+  type ColorStudioHandoff,
+  type FolderHandoff,
   type LabelHandoff,
+  type PdfPrepHandoff,
   type PrintHandoff,
+  type ProofHandoff,
+  type ResizerHandoff,
+  type VdpHandoff,
   type VectorCraftHandoff,
 } from "@/lib/api"
 
@@ -119,6 +131,13 @@ interface AiDesignTabProps {
   onOpenInVectorCraft: (handoff: VectorCraftHandoff) => void
   onSendToLabelImp: (handoff: LabelHandoff) => void
   onSendToPrintImp: (handoff: PrintHandoff) => void
+  onSendToResizer: (handoff: ResizerHandoff) => void
+  onSendToFolder: (handoff: FolderHandoff) => void
+  onSendToPdfPrep: (handoff: PdfPrepHandoff) => void
+  onSendToVdp: (handoff: VdpHandoff) => void
+  onSendToColorStudio: (handoff: ColorStudioHandoff) => void
+  onSendToBleed: (handoff: BleedDielineHandoff) => void
+  onSendToProof: (handoff: ProofHandoff) => void
 }
 
 const DESIGN_PRESETS = [
@@ -169,6 +188,13 @@ export function AiDesignTab({
   onOpenInVectorCraft,
   onSendToLabelImp,
   onSendToPrintImp,
+  onSendToResizer,
+  onSendToFolder,
+  onSendToPdfPrep,
+  onSendToVdp,
+  onSendToColorStudio,
+  onSendToBleed,
+  onSendToProof,
 }: AiDesignTabProps) {
   const [subTab, setSubTab] = useState<string>("terminal")
   const [status, setStatus] = useState<AiDesignStatusResponse | null>(null)
@@ -811,6 +837,13 @@ export function AiDesignTab({
             onOpenInVectorCraft={onOpenInVectorCraft}
             onSendToLabelImp={onSendToLabelImp}
             onSendToPrintImp={onSendToPrintImp}
+            onSendToResizer={onSendToResizer}
+            onSendToFolder={onSendToFolder}
+            onSendToPdfPrep={onSendToPdfPrep}
+            onSendToVdp={onSendToVdp}
+            onSendToColorStudio={onSendToColorStudio}
+            onSendToBleed={onSendToBleed}
+            onSendToProof={onSendToProof}
           />
         </TabsContent>
 
@@ -1474,6 +1507,134 @@ export function AiDesignTab({
                               {resultPdfFiles.length > 1
                                 ? `Varaq Montajiga (${resultPdfFiles.length} ta)`
                                 : "Varaq Montajiga"}
+                            </Button>
+
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="gap-1.5"
+                              onClick={() =>
+                                onSendToProof({
+                                  job_id: result.job_id,
+                                  filenames:
+                                    resultPdfFiles.length > 1
+                                      ? resultPdfFiles
+                                      : [selectedPdfFile],
+                                  source_label: `AI Dizayn (${selectedPdfFile})`,
+                                })
+                              }
+                            >
+                              <FileCheck2 className="size-3.5" />
+                              Tasdiqlash
+                            </Button>
+
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="gap-1.5"
+                              onClick={() =>
+                                onSendToVdp({
+                                  job_id: result.job_id,
+                                  filename: selectedPdfFile,
+                                  source_label: `AI Dizayn (${selectedPdfFile})`,
+                                })
+                              }
+                            >
+                              <Barcode className="size-3.5" />
+                              VDP
+                            </Button>
+
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="gap-1.5"
+                              onClick={() =>
+                                onSendToResizer({
+                                  job_id: result.job_id,
+                                  filenames:
+                                    resultPdfFiles.length > 1
+                                      ? resultPdfFiles
+                                      : [selectedPdfFile],
+                                  source_label: `AI Dizayn (${selectedPdfFile})`,
+                                })
+                              }
+                            >
+                              <Expand className="size-3.5" />
+                              Ramka
+                            </Button>
+
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="gap-1.5"
+                              onClick={() =>
+                                onSendToFolder({
+                                  job_id: result.job_id,
+                                  filenames:
+                                    resultPdfFiles.length > 1
+                                      ? resultPdfFiles
+                                      : [selectedPdfFile],
+                                  source_label: `AI Dizayn (${selectedPdfFile})`,
+                                })
+                              }
+                            >
+                              <BookOpen className="size-3.5" />
+                              Buklama
+                            </Button>
+
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="gap-1.5"
+                              onClick={() =>
+                                onSendToBleed({
+                                  job_id: result.job_id,
+                                  filenames:
+                                    resultPdfFiles.length > 1
+                                      ? resultPdfFiles
+                                      : [selectedPdfFile],
+                                  source_label: `AI Dizayn (${selectedPdfFile})`,
+                                })
+                              }
+                            >
+                              <Crop className="size-3.5" />
+                              Bleed
+                            </Button>
+
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="gap-1.5"
+                              onClick={() =>
+                                onSendToColorStudio({
+                                  job_id: result.job_id,
+                                  filename: selectedPdfFile,
+                                  source_label: `AI Dizayn (${selectedPdfFile})`,
+                                })
+                              }
+                            >
+                              <Palette className="size-3.5" />
+                              Rang
+                            </Button>
+
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="gap-1.5"
+                              onClick={() =>
+                                onSendToPdfPrep({
+                                  job_id: result.job_id,
+                                  filenames:
+                                    resultPdfFiles.length > 1
+                                      ? resultPdfFiles
+                                      : [selectedPdfFile],
+                                  source_label: `AI Dizayn (${selectedPdfFile})`,
+                                  initial_mode: "fix",
+                                })
+                              }
+                            >
+                              <Wrench className="size-3.5" />
+                              PDF Ustasi
                             </Button>
                           </>
                         )}

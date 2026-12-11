@@ -122,15 +122,40 @@ def inspect_pdf_file(
     }
 
 
+def _resolve_handoff_paths(
+    from_job_id: Optional[str],
+    from_filename: Optional[str],
+    from_filenames: Optional[List[str]],
+) -> List[Path]:
+    """Resolve one or more handoff PDF paths from an existing job."""
+    if not from_job_id:
+        return []
+    names: List[str] = []
+    if from_filenames:
+        for fn in from_filenames:
+            if fn and fn not in names:
+                names.append(fn)
+    if from_filename and from_filename not in names:
+        names.append(from_filename)
+
+    resolved: List[Path] = []
+    for fn in names:
+        src = get_job_output_file(from_job_id, fn)
+        if src.suffix.lower() == ".pdf":
+            resolved.append(src)
+    return resolved
+
+
 def inspect_pdf_sources(
     uploaded_files: Optional[List[Tuple[str, bytes]]] = None,
     from_job_id: Optional[str] = None,
     from_filename: Optional[str] = None,
+    from_filenames: Optional[List[str]] = None,
     rotation_mode: str = "auto",
     custom_gear: Optional[int] = None,
     custom_copies: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Inspect one or more uploaded PDFs and/or a Sela handoff PDF."""
+    """Inspect one or more uploaded PDFs and/or handoff PDF(s)."""
     all_items: List[Dict[str, Any]] = []
     filenames: List[str] = []
 
@@ -138,8 +163,7 @@ def inspect_pdf_sources(
         tmp_dir = Path(td)
         paths: List[Path] = []
 
-        if from_job_id and from_filename:
-            src = get_job_output_file(from_job_id, from_filename)
+        for src in _resolve_handoff_paths(from_job_id, from_filename, from_filenames):
             paths.append(src)
 
         for idx, (fname, raw) in enumerate(uploaded_files or []):
@@ -189,6 +213,7 @@ def preview_label_imposition_pdf(
     uploaded_files: Optional[List[Tuple[str, bytes]]] = None,
     from_job_id: Optional[str] = None,
     from_filename: Optional[str] = None,
+    from_filenames: Optional[List[str]] = None,
     custom_gear: Optional[int] = None,
     custom_copies: Optional[int] = None,
     rotation_mode: str = "auto",
@@ -218,9 +243,10 @@ def preview_label_imposition_pdf(
         outputs_dir.mkdir(parents=True, exist_ok=True)
 
         input_paths: List[Path] = []
-        if from_job_id and from_filename:
-            src = get_job_output_file(from_job_id, from_filename)
+        for h_idx, src in enumerate(_resolve_handoff_paths(from_job_id, from_filename, from_filenames), start=1):
             dst = inputs_dir / src.name
+            if dst.exists():
+                dst = inputs_dir / f"{h_idx:02d}_{src.name}"
             shutil.copy2(src, dst)
             input_paths.append(dst)
 
@@ -349,6 +375,7 @@ def run_label_imposition_job(
     uploaded_files: Optional[List[Tuple[str, bytes]]] = None,
     from_job_id: Optional[str] = None,
     from_filename: Optional[str] = None,
+    from_filenames: Optional[List[str]] = None,
     custom_gear: Optional[int] = None,
     custom_copies: Optional[int] = None,
     rotation_mode: str = "auto",
@@ -368,7 +395,7 @@ def run_label_imposition_job(
     selected_indices: Optional[List[int]] = None,
     progress_callback: Optional[Callable[[int, int, str], None]] = None,
 ) -> Dict[str, Any]:
-    """Run Label Imposition on uploaded PDFs or directly on a previous Sela job output."""
+    """Run Label Imposition on uploaded PDFs or directly on previous job output(s)."""
     def _report(cur: int, tot: int, msg: str) -> None:
         if progress_callback is not None:
             try:
@@ -382,9 +409,10 @@ def run_label_imposition_job(
     outputs_dir = job_dir / "outputs"
 
     input_paths: List[Path] = []
-    if from_job_id and from_filename:
-        src = get_job_output_file(from_job_id, from_filename)
+    for h_idx, src in enumerate(_resolve_handoff_paths(from_job_id, from_filename, from_filenames), start=1):
         dst = inputs_dir / src.name
+        if dst.exists():
+            dst = inputs_dir / f"{h_idx:02d}_{src.name}"
         shutil.copy2(src, dst)
         input_paths.append(dst)
 
@@ -553,9 +581,11 @@ def start_label_imposition_run(**kwargs: Any) -> Dict[str, Any]:
     uploaded_files = kwargs.get("uploaded_files") or []
     from_job_id = kwargs.get("from_job_id")
     from_filename = kwargs.get("from_filename")
+    from_filenames = kwargs.get("from_filenames") or []
     has_pdf = any(Path(fn).name.lower().endswith(".pdf") for fn, _ in uploaded_files)
-    if not has_pdf and not (from_job_id and from_filename):
-        raise ValueError("Kamida bitta PDF fayl yuklang yoki Sela natijasidan yuboring.")
+    has_handoff = bool(from_job_id and (from_filename or any(bool(fn) for fn in from_filenames)))
+    if not has_pdf and not has_handoff:
+        raise ValueError("Kamida bitta PDF fayl yuklang yoki boshqa utilit natijasidan yuboring.")
 
     run_id = uuid.uuid4().hex[:12]
     now = time.time()

@@ -101,6 +101,8 @@ export function ProofTab({ handoff, onClearHandoff }: ProofTabProps) {
   const [showTrimbox, setShowTrimbox] = useState<boolean>(true)
   const [sewTopMm, setSewTopMm] = useState<string>("0")
   const [sewBottomMm, setSewBottomMm] = useState<string>("0")
+  const [sewLeftMm, setSewLeftMm] = useState<string>("0")
+  const [sewRightMm, setSewRightMm] = useState<string>("0")
   const [foldAxis, setFoldAxis] = useState<"none" | "horizontal" | "vertical">(
     "none"
   )
@@ -148,15 +150,11 @@ export function ProofTab({ handoff, onClearHandoff }: ProofTabProps) {
         if (data.pages[0]) {
           setProductName(data.pages[0].label)
         }
-        if (opts.handoffData?.sew_top_mm) {
-          setSewTopMm(String(opts.handoffData.sew_top_mm))
-        }
-        if (opts.handoffData?.sew_bottom_mm) {
-          setSewBottomMm(String(opts.handoffData.sew_bottom_mm))
-        }
-        if (opts.handoffData?.fold_axis) {
-          setFoldAxis(opts.handoffData.fold_axis)
-        }
+        setSewTopMm(String(opts.handoffData?.sew_top_mm ?? 0))
+        setSewBottomMm(String(opts.handoffData?.sew_bottom_mm ?? 0))
+        setSewLeftMm(String(opts.handoffData?.sew_left_mm ?? 0))
+        setSewRightMm(String(opts.handoffData?.sew_right_mm ?? 0))
+        setFoldAxis(opts.handoffData?.fold_axis ?? "none")
         toast.success(
           `${data.total_pages} ta dizayn va ${data.detected_colors.length} ta rang aniqlandi`
         )
@@ -204,6 +202,8 @@ export function ProofTab({ handoff, onClearHandoff }: ProofTabProps) {
           show_trimbox: showTrimbox,
           sew_top_mm: Math.max(0, parseFloat(sewTopMm) || 0),
           sew_bottom_mm: Math.max(0, parseFloat(sewBottomMm) || 0),
+          sew_left_mm: Math.max(0, parseFloat(sewLeftMm) || 0),
+          sew_right_mm: Math.max(0, parseFloat(sewRightMm) || 0),
           fold_axis: foldAxis,
           colors,
         }),
@@ -510,7 +510,7 @@ export function ProofTab({ handoff, onClearHandoff }: ProofTabProps) {
                 <Label className="text-xs font-semibold">
                   Texnik Belgilar (Maket ustida ko'rsatish)
                 </Label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                   <div className="space-y-1">
                     <Label className="text-[11px]">Tepa tikish (mm)</Label>
                     <Input
@@ -530,6 +530,28 @@ export function ProofTab({ handoff, onClearHandoff }: ProofTabProps) {
                       min="0"
                       value={sewBottomMm}
                       onChange={(e) => setSewBottomMm(e.target.value)}
+                      className="h-7 text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[11px]">Chap tikish (mm)</Label>
+                    <Input
+                      type="number"
+                      step="1"
+                      min="0"
+                      value={sewLeftMm}
+                      onChange={(e) => setSewLeftMm(e.target.value)}
+                      className="h-7 text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[11px]">O'ng tikish (mm)</Label>
+                    <Input
+                      type="number"
+                      step="1"
+                      min="0"
+                      value={sewRightMm}
+                      onChange={(e) => setSewRightMm(e.target.value)}
                       className="h-7 text-xs"
                     />
                   </div>

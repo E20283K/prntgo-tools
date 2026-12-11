@@ -1,15 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import {
+  Barcode,
+  BookOpen,
+  Crop,
   Cylinder,
   Download,
+  Expand,
+  FileCheck2,
   FileText,
   LayoutGrid,
   Loader2,
   Maximize2,
+  Palette,
   PenTool,
   RefreshCw,
   Save,
   Upload,
+  Wrench,
 } from "lucide-react"
 import { toast } from "sonner"
 
@@ -27,8 +34,15 @@ import {
   jobFileUrl,
   type AiDesignGenerateResponse,
   type AiDesignStatusResponse,
+  type BleedDielineHandoff,
+  type ColorStudioHandoff,
+  type FolderHandoff,
   type LabelHandoff,
+  type PdfPrepHandoff,
   type PrintHandoff,
+  type ProofHandoff,
+  type ResizerHandoff,
+  type VdpHandoff,
   type VectorCraftHandoff,
 } from "@/lib/api"
 
@@ -48,6 +62,13 @@ interface VectorCraftTabProps {
   onClearHandoff: () => void
   onSendToLabelImp: (handoff: LabelHandoff) => void
   onSendToPrintImp: (handoff: PrintHandoff) => void
+  onSendToResizer: (handoff: ResizerHandoff) => void
+  onSendToFolder: (handoff: FolderHandoff) => void
+  onSendToPdfPrep: (handoff: PdfPrepHandoff) => void
+  onSendToVdp: (handoff: VdpHandoff) => void
+  onSendToColorStudio: (handoff: ColorStudioHandoff) => void
+  onSendToBleed: (handoff: BleedDielineHandoff) => void
+  onSendToProof: (handoff: ProofHandoff) => void
 }
 
 function base64ToUint8Array(b64: string): Uint8Array {
@@ -66,6 +87,13 @@ export function VectorCraftTab({
   onClearHandoff,
   onSendToLabelImp,
   onSendToPrintImp,
+  onSendToResizer,
+  onSendToFolder,
+  onSendToPdfPrep,
+  onSendToVdp,
+  onSendToColorStudio,
+  onSendToBleed,
+  onSendToProof,
 }: VectorCraftTabProps) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
   const [webInstalled, setWebInstalled] = useState<boolean | null>(null)
@@ -439,7 +467,7 @@ export function VectorCraftTab({
           </div>
 
           {exportedJob.pdf_file && (
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <Button
                 size="sm"
                 variant="outline"
@@ -454,7 +482,7 @@ export function VectorCraftTab({
                 }
               >
                 <Cylinder className="size-3" />
-                Val Montajiga
+                Val
               </Button>
               <Button
                 size="sm"
@@ -469,7 +497,113 @@ export function VectorCraftTab({
                 }
               >
                 <LayoutGrid className="size-3" />
-                Varaq Montajiga
+                Varaq
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 gap-1 px-2.5 text-xs"
+                onClick={() =>
+                  onSendToProof({
+                    job_id: exportedJob.job_id,
+                    filenames: [exportedJob.pdf_file!],
+                    source_label: `VectorCraft Editor (${exportedJob.pdf_file})`,
+                  })
+                }
+              >
+                <FileCheck2 className="size-3" />
+                Tasdiqlash
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 gap-1 px-2.5 text-xs"
+                onClick={() =>
+                  onSendToVdp({
+                    job_id: exportedJob.job_id,
+                    filename: exportedJob.pdf_file!,
+                    source_label: `VectorCraft Editor (${exportedJob.pdf_file})`,
+                  })
+                }
+              >
+                <Barcode className="size-3" />
+                VDP
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 gap-1 px-2.5 text-xs"
+                onClick={() =>
+                  onSendToResizer({
+                    job_id: exportedJob.job_id,
+                    filenames: [exportedJob.pdf_file!],
+                    source_label: `VectorCraft Editor (${exportedJob.pdf_file})`,
+                  })
+                }
+              >
+                <Expand className="size-3" />
+                Ramka
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 gap-1 px-2.5 text-xs"
+                onClick={() =>
+                  onSendToFolder({
+                    job_id: exportedJob.job_id,
+                    filenames: [exportedJob.pdf_file!],
+                    source_label: `VectorCraft Editor (${exportedJob.pdf_file})`,
+                  })
+                }
+              >
+                <BookOpen className="size-3" />
+                Buklama
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 gap-1 px-2.5 text-xs"
+                onClick={() =>
+                  onSendToBleed({
+                    job_id: exportedJob.job_id,
+                    filenames: [exportedJob.pdf_file!],
+                    source_label: `VectorCraft Editor (${exportedJob.pdf_file})`,
+                  })
+                }
+              >
+                <Crop className="size-3" />
+                Bleed
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 gap-1 px-2.5 text-xs"
+                onClick={() =>
+                  onSendToColorStudio({
+                    job_id: exportedJob.job_id,
+                    filename: exportedJob.pdf_file!,
+                    source_label: `VectorCraft Editor (${exportedJob.pdf_file})`,
+                  })
+                }
+              >
+                <Palette className="size-3" />
+                Rang
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 gap-1 px-2.5 text-xs"
+                onClick={() =>
+                  onSendToPdfPrep({
+                    job_id: exportedJob.job_id,
+                    filenames: [exportedJob.pdf_file!],
+                    source_label: `VectorCraft Editor (${exportedJob.pdf_file})`,
+                    initial_mode: "fix",
+                  })
+                }
+              >
+                <Wrench className="size-3" />
+                Krivoy
               </Button>
             </div>
           )}

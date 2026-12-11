@@ -173,7 +173,11 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
     const fd = new FormData()
     if (handoff) {
       fd.append("from_job_id", handoff.job_id)
-      fd.append("from_filename", handoff.filename)
+      if (handoff.filenames && handoff.filenames.length > 0) {
+        fd.append("from_filenames_json", JSON.stringify(handoff.filenames))
+      } else {
+        fd.append("from_filename", handoff.filename)
+      }
     }
     files.forEach((f) => fd.append("files", f))
     fd.append("rotation_mode", rotationMode)
@@ -215,7 +219,11 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
     const fd = new FormData()
     if (handoff) {
       fd.append("from_job_id", handoff.job_id)
-      fd.append("from_filename", handoff.filename)
+      if (handoff.filenames && handoff.filenames.length > 0) {
+        fd.append("from_filenames_json", JSON.stringify(handoff.filenames))
+      } else {
+        fd.append("from_filename", handoff.filename)
+      }
     }
     files.forEach((f) => fd.append("files", f))
     if (customGear.trim()) fd.append("custom_gear", customGear.trim())
@@ -391,7 +399,11 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
       const fd = new FormData()
       if (handoff) {
         fd.append("from_job_id", handoff.job_id)
-        fd.append("from_filename", handoff.filename)
+        if (handoff.filenames && handoff.filenames.length > 0) {
+          fd.append("from_filenames_json", JSON.stringify(handoff.filenames))
+        } else {
+          fd.append("from_filename", handoff.filename)
+        }
       }
       files.forEach((f) => fd.append("files", f))
       if (customGear.trim()) fd.append("custom_gear", customGear.trim())
@@ -500,7 +512,10 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
           </AlertTitle>
           <AlertDescription className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <span>
-              {handoff.filename} ({handoff.total_labels} ta dizayn/stiker)
+              {handoff.filenames && handoff.filenames.length > 1
+                ? `${handoff.filenames.length} ta PDF fayl`
+                : handoff.filename}{" "}
+              ({handoff.total_labels} ta dizayn/stiker)
             </span>
             <Button
               variant="outline"

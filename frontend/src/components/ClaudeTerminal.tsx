@@ -5,15 +5,20 @@ import { Terminal } from "@xterm/xterm"
 import "@xterm/xterm/css/xterm.css"
 import {
   AtSign,
+  Barcode,
   BookOpen,
   ClipboardPaste,
+  Crop,
   Cylinder,
   Download,
+  Expand,
   Eye,
+  FileCheck2,
   FolderOpen,
   ImagePlus,
   LayoutGrid,
   Loader2,
+  Palette,
   PenTool,
   RefreshCw,
   RotateCcw,
@@ -21,6 +26,7 @@ import {
   Sparkles,
   TerminalSquare,
   Trash2,
+  Wrench,
 } from "lucide-react"
 import { toast } from "sonner"
 
@@ -42,8 +48,15 @@ import {
   type AiDesignGenerateResponse,
   type AiSkillSummary,
   type AiTerminalOutputItem,
+  type BleedDielineHandoff,
+  type ColorStudioHandoff,
+  type FolderHandoff,
   type LabelHandoff,
+  type PdfPrepHandoff,
   type PrintHandoff,
+  type ProofHandoff,
+  type ResizerHandoff,
+  type VdpHandoff,
   type VectorCraftHandoff,
 } from "@/lib/api"
 
@@ -54,6 +67,13 @@ interface ClaudeTerminalProps {
   onOpenInVectorCraft: (handoff: VectorCraftHandoff) => void
   onSendToLabelImp: (handoff: LabelHandoff) => void
   onSendToPrintImp: (handoff: PrintHandoff) => void
+  onSendToResizer: (handoff: ResizerHandoff) => void
+  onSendToFolder: (handoff: FolderHandoff) => void
+  onSendToPdfPrep: (handoff: PdfPrepHandoff) => void
+  onSendToVdp: (handoff: VdpHandoff) => void
+  onSendToColorStudio: (handoff: ColorStudioHandoff) => void
+  onSendToBleed: (handoff: BleedDielineHandoff) => void
+  onSendToProof: (handoff: ProofHandoff) => void
 }
 
 export function ClaudeTerminal({
@@ -63,6 +83,13 @@ export function ClaudeTerminal({
   onOpenInVectorCraft,
   onSendToLabelImp,
   onSendToPrintImp,
+  onSendToResizer,
+  onSendToFolder,
+  onSendToPdfPrep,
+  onSendToVdp,
+  onSendToColorStudio,
+  onSendToBleed,
+  onSendToProof,
 }: ClaudeTerminalProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const termRef = useRef<Terminal | null>(null)
@@ -351,9 +378,18 @@ export function ClaudeTerminal({
     }
   }
 
-  async function handleSendOutputToMontaj(
+  async function handleSendOutputToTool(
     filename: string,
-    target: "label-imp" | "print-imp"
+    target:
+      | "label-imp"
+      | "print-imp"
+      | "proof"
+      | "vdp"
+      | "resizer"
+      | "folder"
+      | "bleed"
+      | "color"
+      | "pdf-prep"
   ) {
     setPromotingFile(filename)
     try {
@@ -367,22 +403,66 @@ export function ClaudeTerminal({
           "PDF fayl topilmadi. Avval 'PDF/VectorCraft Sinxronlash' tugmasini bosing."
         )
       }
+      const label = `Claude Terminal (${job.pdf_file})`
       if (target === "label-imp") {
         onSendToLabelImp({
           job_id: job.job_id,
           filename: job.pdf_file,
           total_labels: 1,
-          source_label: `Claude Terminal (${job.pdf_file})`,
+          source_label: label,
         })
-      } else {
+      } else if (target === "print-imp") {
         onSendToPrintImp({
           job_id: job.job_id,
           front_filenames: [job.pdf_file],
-          source_label: `Claude Terminal (${job.pdf_file})`,
+          source_label: label,
+        })
+      } else if (target === "proof") {
+        onSendToProof({
+          job_id: job.job_id,
+          filenames: [job.pdf_file],
+          source_label: label,
+        })
+      } else if (target === "vdp") {
+        onSendToVdp({
+          job_id: job.job_id,
+          filename: job.pdf_file,
+          source_label: label,
+        })
+      } else if (target === "resizer") {
+        onSendToResizer({
+          job_id: job.job_id,
+          filenames: [job.pdf_file],
+          source_label: label,
+        })
+      } else if (target === "folder") {
+        onSendToFolder({
+          job_id: job.job_id,
+          filenames: [job.pdf_file],
+          source_label: label,
+        })
+      } else if (target === "bleed") {
+        onSendToBleed({
+          job_id: job.job_id,
+          filenames: [job.pdf_file],
+          source_label: label,
+        })
+      } else if (target === "color") {
+        onSendToColorStudio({
+          job_id: job.job_id,
+          filename: job.pdf_file,
+          source_label: label,
+        })
+      } else {
+        onSendToPdfPrep({
+          job_id: job.job_id,
+          filenames: [job.pdf_file],
+          source_label: label,
+          initial_mode: "fix",
         })
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Montajga yuborishda xato")
+      toast.error(err instanceof Error ? err.message : "Utilitga yuborishda xato")
     } finally {
       setPromotingFile(null)
     }
@@ -755,14 +835,14 @@ export function ClaudeTerminal({
                             className="h-6 gap-1 px-2 text-[11px]"
                             disabled={promotingFile === item.filename}
                             onClick={() =>
-                              void handleSendOutputToMontaj(
+                              void handleSendOutputToTool(
                                 item.filename,
                                 "label-imp"
                               )
                             }
                           >
                             <Cylinder className="size-3" />
-                            Val Montaji
+                            Val
                           </Button>
 
                           <Button
@@ -771,14 +851,105 @@ export function ClaudeTerminal({
                             className="h-6 gap-1 px-2 text-[11px]"
                             disabled={promotingFile === item.filename}
                             onClick={() =>
-                              void handleSendOutputToMontaj(
+                              void handleSendOutputToTool(
                                 item.filename,
                                 "print-imp"
                               )
                             }
                           >
                             <LayoutGrid className="size-3" />
-                            Varaq Montaji
+                            Varaq
+                          </Button>
+
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-6 gap-1 px-2 text-[11px]"
+                            disabled={promotingFile === item.filename}
+                            onClick={() =>
+                              void handleSendOutputToTool(item.filename, "proof")
+                            }
+                          >
+                            <FileCheck2 className="size-3" />
+                            Tasdiqlash
+                          </Button>
+
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-6 gap-1 px-2 text-[11px]"
+                            disabled={promotingFile === item.filename}
+                            onClick={() =>
+                              void handleSendOutputToTool(item.filename, "vdp")
+                            }
+                          >
+                            <Barcode className="size-3" />
+                            VDP
+                          </Button>
+
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-6 gap-1 px-2 text-[11px]"
+                            disabled={promotingFile === item.filename}
+                            onClick={() =>
+                              void handleSendOutputToTool(item.filename, "resizer")
+                            }
+                          >
+                            <Expand className="size-3" />
+                            Ramka
+                          </Button>
+
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-6 gap-1 px-2 text-[11px]"
+                            disabled={promotingFile === item.filename}
+                            onClick={() =>
+                              void handleSendOutputToTool(item.filename, "folder")
+                            }
+                          >
+                            <BookOpen className="size-3" />
+                            Buklama
+                          </Button>
+
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-6 gap-1 px-2 text-[11px]"
+                            disabled={promotingFile === item.filename}
+                            onClick={() =>
+                              void handleSendOutputToTool(item.filename, "bleed")
+                            }
+                          >
+                            <Crop className="size-3" />
+                            Bleed
+                          </Button>
+
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-6 gap-1 px-2 text-[11px]"
+                            disabled={promotingFile === item.filename}
+                            onClick={() =>
+                              void handleSendOutputToTool(item.filename, "color")
+                            }
+                          >
+                            <Palette className="size-3" />
+                            Rang
+                          </Button>
+
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-6 gap-1 px-2 text-[11px]"
+                            disabled={promotingFile === item.filename}
+                            onClick={() =>
+                              void handleSendOutputToTool(item.filename, "pdf-prep")
+                            }
+                          >
+                            <Wrench className="size-3" />
+                            Krivoy
                           </Button>
                         </>
                       )}

@@ -4,6 +4,7 @@ import {
   Archive,
   CheckCircle2,
   Combine,
+  Crop,
   Cylinder,
   Download,
   FileCheck2,
@@ -14,6 +15,7 @@ import {
   Palette,
   RefreshCw,
   Upload,
+  Wrench,
   X,
 } from "lucide-react"
 import { toast } from "sonner"
@@ -45,10 +47,12 @@ import {
   apiJson,
   jobCdrBundleUrl,
   jobFileUrl,
+  type BleedDielineHandoff,
   type ColorStudioHandoff,
   type ColorStudioInspectResponse,
   type ColorStudioRunResponse,
   type LabelHandoff,
+  type PdfPrepHandoff,
   type PrintHandoff,
   type ProofHandoff,
   type StudioColorSwatch,
@@ -59,6 +63,8 @@ interface ColorTabProps {
   onClearHandoff: () => void
   onSendToLabelImp: (handoff: LabelHandoff) => void
   onSendToPrintImp: (handoff: PrintHandoff) => void
+  onSendToBleed: (handoff: BleedDielineHandoff) => void
+  onSendToPdfPrep: (handoff: PdfPrepHandoff) => void
   onSendToProof: (handoff: ProofHandoff) => void
 }
 
@@ -77,6 +83,8 @@ export function ColorTab({
   onClearHandoff,
   onSendToLabelImp,
   onSendToPrintImp,
+  onSendToBleed,
+  onSendToPdfPrep,
   onSendToProof,
 }: ColorTabProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -690,6 +698,35 @@ export function ColorTab({
               >
                 <LayoutGrid />
                 <span>Varaq Montajiga →</span>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  onSendToBleed({
+                    job_id: result.job_id,
+                    filenames: [result.remapped_file],
+                    source_label: `Rang Ustasi (${result.final_colors.length} rang)`,
+                  })
+                }
+              >
+                <Crop />
+                <span>Bleed →</span>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  onSendToPdfPrep({
+                    job_id: result.job_id,
+                    filenames: [result.remapped_file],
+                    source_label: `Rang Ustasi (${result.final_colors.length} rang)`,
+                    initial_mode: "fix",
+                  })
+                }
+              >
+                <Wrench />
+                <span>PDF Ustasi →</span>
               </Button>
               <Button
                 variant="outline"

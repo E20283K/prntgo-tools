@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   Archive,
   Barcode,
@@ -14,6 +14,7 @@ import {
   FileCheck2,
   FileSearch,
   LayoutGrid,
+  Link2,
   Loader2,
   MousePointerClick,
   Palette,
@@ -25,9 +26,11 @@ import {
   Trash2,
   UploadCloud,
   Wrench,
+  X,
 } from "lucide-react"
 import { toast } from "sonner"
 
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -56,6 +59,7 @@ import {
   jobCdrBundleUrl,
   jobFileUrl,
   type ExtractorCandidate,
+  type ExtractorHandoff,
   type ExtractorInspectResponse,
   type BleedDielineHandoff,
   type ColorStudioHandoff,
@@ -71,6 +75,8 @@ import {
 } from "@/lib/api"
 
 interface ExtractorTabProps {
+  handoff?: ExtractorHandoff | null
+  onClearHandoff?: () => void
   onSendToResizer: (handoff: ResizerHandoff) => void
   onSendToFolder: (handoff: FolderHandoff) => void
   onSendToPdfPrep: (handoff: PdfPrepHandoff) => void
@@ -87,6 +93,8 @@ interface EditableCandidate extends ExtractorCandidate {
 }
 
 export function ExtractorTab({
+  handoff,
+  onClearHandoff,
   onSendToResizer,
   onSendToFolder,
   onSendToPdfPrep,
@@ -162,59 +170,80 @@ export function ExtractorTab({
     [candidates, focusedId]
   )
 
-  async function handleUploadFile(incoming: File) {
-    if (!incoming.name.toLowerCase().endsWith(".pdf")) {
-      toast.error("Iltimos, faqat .pdf formatidagi fayl tanlang.")
-      return
-    }
-    setFile(incoming)
-    setInspecting(true)
-    setResult(null)
-    try {
-      const fd = new FormData()
-      fd.append("file", incoming)
-      if (searchW.trim()) fd.append("target_w_mm", searchW.trim())
-      if (searchH.trim()) fd.append("target_h_mm", searchH.trim())
-
-      const res = await apiFetch("/api/extractor/inspect", {
-        method: "POST",
-        body: fd,
-      })
-      const data: ExtractorInspectResponse = await res.json()
-      setInspectData(data)
-
-      const editable: EditableCandidate[] = data.candidates.map((c) => ({
-        ...c,
-        selected: c.selected_by_default,
-      }))
-      setCandidates(editable)
-
-      // Pick first page that has detected designs, or page 0
-      const firstPageWithCandidates =
-        data.pages.find((p) => p.candidates_count > 0)?.page_index ?? 0
-      setActivePageIndex(firstPageWithCandidates)
-      setFocusedId(
-        editable.find((c) => c.page_index === firstPageWithCandidates)?.id ??
-          editable[0]?.id ??
-          null
-      )
-
-      // Pre-fill dimension search if page text had explicit dimension hint (e.g. 50x120)
-      const firstHint = data.pages[firstPageWithCandidates]?.dimension_hints?.[0]
-      if (firstHint && !searchW && !searchH) {
-        setSearchW(String(firstHint[0]))
-        setSearchH(String(firstHint[1]))
+  const runInspect = useCallback(
+    async (opts: { incoming?: File; handoffData?: ExtractorHandoff }) => {
+      if (opts.incoming && !opts.incoming.name.toLowerCase().endsWith(".pdf")) {
+        toast.error("Iltimos, faqat .pdf formatidagi fayl tanlang.")
+        return
       }
+      if (opts.incoming) {
+        setFile(opts.incoming)
+        onClearHandoff?.()
+      } else {
+        setFile(null)
+      }
+      setInspecting(true)
+      setResult(null)
+      try {
+        const fd = new FormData()
+        if (opts.handoffData) {
+          fd.append("from_job_id", opts.handoffData.job_id)
+          fd.append("from_filename", opts.handoffData.filename)
+        } else if (opts.incoming) {
+          fd.append("file", opts.incoming)
+        }
+        if (searchW.trim()) fd.append("target_w_mm", searchW.trim())
+        if (searchH.trim()) fd.append("target_h_mm", searchH.trim())
 
-      toast.success(
-        `${data.page_count} sahifa tahlil qilindi: ${data.candidates.length} ta obyekt topildi`
-      )
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Tahlil xatosi")
-    } finally {
-      setInspecting(false)
-    }
-  }
+        const res = await apiFetch("/api/extractor/inspect", {
+          method: "POST",
+          body: fd,
+        })
+        const data: ExtractorInspectResponse = await res.json()
+        setInspectData(data)
+
+        const editable: EditableCandidate[] = data.candidates.map((c) => ({
+          ...c,
+          selected: c.selected_by_default,
+        }))
+        setCandidates(editable)
+
+        const firstPageWithCandidates =
+          data.pages.find((p) => p.candidates_count > 0)?.page_index ?? 0
+        setActivePageIndex(firstPageWithCandidates)
+        setFocusedId(
+          editable.find((c) => c.page_index === firstPageWithCandidates)?.id ??
+            editable[0]?.id ??
+            null
+        )
+
+        const firstHint = data.pages[firstPageWithCandidates]?.dimension_hints?.[0]
+        if (firstHint && !searchW && !searchH) {
+          setSearchW(String(firstHint[0]))
+          setSearchH(String(firstHint[1]))
+        }
+
+        toast.success(
+          `${data.page_count} sahifa tahlil qilindi: ${data.candidates.length} ta obyekt topildi`
+        )
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Tahlil xatosi")
+      } finally {
+        setInspecting(false)
+      }
+    },
+    [onClearHandoff, searchH, searchW]
+  )
+
+  const handleUploadFile = (incoming: File) => runInspect({ incoming })
+
+  useEffect(() => {
+    if (!handoff) return
+    const timer = window.setTimeout(() => {
+      void runInspect({ handoffData: handoff })
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [handoff, runInspect])
 
   async function handleSearchBySize() {
     if (!inspectData) {
@@ -562,6 +591,26 @@ export function ExtractorTab({
           Texnik pasport, brandbook yoki yig'ma PDF ichidan kerakli dizayn (birka, hangtag, etiketka) va pichoq (shtants) chizmasini avtomatik topish, alohida sahifalarga ajratish va montajga yuborish.
         </p>
       </div>
+
+      {handoff && (
+        <Alert>
+          <Link2 />
+          <AlertTitle>
+            {handoff.source_label
+              ? `${handoff.source_label} natijasi ulandi`
+              : "Boshqa utilit natijasi ulandi"}
+          </AlertTitle>
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+            <span>{handoff.filename}</span>
+            {onClearHandoff && (
+              <Button variant="outline" size="sm" onClick={onClearHandoff}>
+                <X />
+                <span>Bekor qilish</span>
+              </Button>
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
 
       {/* Top Row: Upload & Dimension Finder */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">

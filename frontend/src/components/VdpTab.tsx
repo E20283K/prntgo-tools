@@ -20,6 +20,7 @@ import {
   Layers,
   LayoutGrid,
   Loader2,
+  Palette,
   Plus,
   QrCode,
   Sparkles,
@@ -61,6 +62,7 @@ import {
   jobCdrBundleUrl,
   jobFileUrl,
   type BleedDielineHandoff,
+  type ColorStudioHandoff,
   type FolderHandoff,
   type LabelHandoff,
   type PdfPrepHandoff,
@@ -86,6 +88,7 @@ interface VdpTabProps {
   onSendToResizer: (handoff: ResizerHandoff) => void
   onSendToFolder: (handoff: FolderHandoff) => void
   onSendToPdfPrep: (handoff: PdfPrepHandoff) => void
+  onSendToColorStudio: (handoff: ColorStudioHandoff) => void
   onSendToBleed: (handoff: BleedDielineHandoff) => void
   onSendToProof: (handoff: ProofHandoff) => void
 }
@@ -153,6 +156,7 @@ export function VdpTab({
   onSendToResizer,
   onSendToFolder,
   onSendToPdfPrep,
+  onSendToColorStudio,
   onSendToBleed,
   onSendToProof,
 }: VdpTabProps) {
@@ -1459,6 +1463,20 @@ export function VdpTab({
               >
                 <Wrench />
                 <span>PDF Ustasiga →</span>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  onSendToColorStudio({
+                    job_id: result.job_id,
+                    filename: result.primary_file,
+                    source_label: `VDP (${result.rows_count} variant)`,
+                  })
+                }
+              >
+                <Palette />
+                <span>Rang →</span>
               </Button>
               <Button
                 variant="outline"
