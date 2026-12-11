@@ -7,10 +7,12 @@ import {
   Cylinder,
   Download,
   Expand,
+  FileCheck2,
   FileSearch,
   LayoutGrid,
   Link2,
   Loader2,
+  Palette,
   RotateCcw,
   Ruler,
   Sparkles,
@@ -51,10 +53,12 @@ import {
   jobCdrBundleUrl,
   jobFileUrl,
   type AnchorPoint,
+  type ColorStudioHandoff,
   type FolderHandoff,
   type LabelHandoff,
   type PdfPrepHandoff,
   type PrintHandoff,
+  type ProofHandoff,
   type ResizerBorderMode,
   type ResizerHandoff,
   type ResizerInspectItem,
@@ -69,6 +73,8 @@ interface ResizerTabProps {
   onClearHandoff: () => void
   onSendToFolder: (handoff: FolderHandoff) => void
   onSendToPdfPrep: (handoff: PdfPrepHandoff) => void
+  onSendToColorStudio: (handoff: ColorStudioHandoff) => void
+  onSendToProof: (handoff: ProofHandoff) => void
   onSendToLabelImp: (handoff: LabelHandoff) => void
   onSendToPrintImp: (handoff: PrintHandoff) => void
 }
@@ -201,6 +207,8 @@ export function ResizerTab({
   onClearHandoff,
   onSendToFolder,
   onSendToPdfPrep,
+  onSendToColorStudio,
+  onSendToProof,
   onSendToLabelImp,
   onSendToPrintImp,
 }: ResizerTabProps) {
@@ -1709,6 +1717,43 @@ export function ResizerTab({
               >
                 <Wrench />
                 <span>PDF Ustasiga →</span>
+              </Button>
+
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  onSendToColorStudio({
+                    job_id: result.job_id,
+                    filename: result.primary_file,
+                    source_label: `Ramka O'lchami`,
+                  })
+                }}
+              >
+                <Palette />
+                <span>Rang →</span>
+              </Button>
+
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const first = result.items[0]
+                  onSendToProof({
+                    job_id: result.job_id,
+                    filenames:
+                      result.resized_files.length > 0
+                        ? result.resized_files
+                        : [result.primary_file],
+                    source_label: `Ramka O'lchami (${result.items_count} ta)`,
+                    sew_top_mm: first && first.pad_top_mm > 0 ? first.pad_top_mm : 0,
+                    sew_bottom_mm:
+                      first && first.pad_bottom_mm > 0 ? first.pad_bottom_mm : 0,
+                  })
+                }}
+              >
+                <FileCheck2 />
+                <span>Tasdiqlash →</span>
               </Button>
 
               {result.zip_file && (

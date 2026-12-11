@@ -6,14 +6,17 @@ import {
   Check,
   CheckCircle2,
   CircleDot,
+  Crop,
   Crosshair,
   Cylinder,
   Download,
   Expand,
+  FileCheck2,
   FileSearch,
   LayoutGrid,
   Loader2,
   MousePointerClick,
+  Palette,
   Plus,
   Ruler,
   Scissors,
@@ -54,12 +57,15 @@ import {
   jobFileUrl,
   type ExtractorCandidate,
   type ExtractorInspectResponse,
+  type BleedDielineHandoff,
+  type ColorStudioHandoff,
   type ExtractorPageMeta,
   type ExtractorRunResponse,
   type FolderHandoff,
   type LabelHandoff,
   type PdfPrepHandoff,
   type PrintHandoff,
+  type ProofHandoff,
   type ResizerHandoff,
   type VdpHandoff,
 } from "@/lib/api"
@@ -69,6 +75,9 @@ interface ExtractorTabProps {
   onSendToFolder: (handoff: FolderHandoff) => void
   onSendToPdfPrep: (handoff: PdfPrepHandoff) => void
   onSendToVdp: (handoff: VdpHandoff) => void
+  onSendToColorStudio: (handoff: ColorStudioHandoff) => void
+  onSendToBleed: (handoff: BleedDielineHandoff) => void
+  onSendToProof: (handoff: ProofHandoff) => void
   onSendToLabelImp: (handoff: LabelHandoff) => void
   onSendToPrintImp: (handoff: PrintHandoff) => void
 }
@@ -82,6 +91,9 @@ export function ExtractorTab({
   onSendToFolder,
   onSendToPdfPrep,
   onSendToVdp,
+  onSendToColorStudio,
+  onSendToBleed,
+  onSendToProof,
   onSendToLabelImp,
   onSendToPrintImp,
 }: ExtractorTabProps) {
@@ -1432,6 +1444,59 @@ export function ExtractorTab({
               >
                 <Barcode />
                 <span>VDP →</span>
+              </Button>
+
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  onSendToColorStudio({
+                    job_id: result.job_id,
+                    filename: result.design_files[0] || result.primary_design_file,
+                    source_label: result.source_filename,
+                  })
+                }}
+              >
+                <Palette />
+                <span>Rang →</span>
+              </Button>
+
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const filesToBleed =
+                    result.design_files.length > 0
+                      ? result.design_files
+                      : [result.primary_design_file]
+                  onSendToBleed({
+                    job_id: result.job_id,
+                    filenames: filesToBleed,
+                    source_label: `${result.source_filename} (${filesToBleed.length} ta)`,
+                  })
+                }}
+              >
+                <Crop />
+                <span>Bleed →</span>
+              </Button>
+
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const filesToProof =
+                    result.design_files.length > 0
+                      ? result.design_files
+                      : [result.primary_design_file]
+                  onSendToProof({
+                    job_id: result.job_id,
+                    filenames: filesToProof,
+                    source_label: result.source_filename,
+                  })
+                }}
+              >
+                <FileCheck2 />
+                <span>Tasdiqlash →</span>
               </Button>
 
               <Button

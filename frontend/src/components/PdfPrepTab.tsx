@@ -7,9 +7,11 @@ import {
   BookOpen,
   CheckCircle2,
   Copy,
+  Crop,
   Cylinder,
   Download,
   Expand,
+  FileCheck2,
   FileCog,
   FileUp,
   FlipHorizontal2,
@@ -17,6 +19,7 @@ import {
   Layers,
   LayoutGrid,
   Loader2,
+  Palette,
   RotateCw,
   ShieldCheck,
   Shuffle,
@@ -64,6 +67,8 @@ import {
   apiJson,
   jobCdrBundleUrl,
   jobFileUrl,
+  type BleedDielineHandoff,
+  type ColorStudioHandoff,
   type FolderHandoff,
   type LabelHandoff,
   type PdfPrepFixResponse,
@@ -72,6 +77,7 @@ import {
   type PdfPrepInspectResponse,
   type PdfPrepOrganizeResponse,
   type PrintHandoff,
+  type ProofHandoff,
   type ResizerHandoff,
 } from "@/lib/api"
 
@@ -80,6 +86,9 @@ interface PdfPrepTabProps {
   onClearHandoff: () => void
   onSendToResizer: (handoff: ResizerHandoff) => void
   onSendToFolder: (handoff: FolderHandoff) => void
+  onSendToColorStudio: (handoff: ColorStudioHandoff) => void
+  onSendToBleed: (handoff: BleedDielineHandoff) => void
+  onSendToProof: (handoff: ProofHandoff) => void
   onSendToLabelImp: (handoff: LabelHandoff) => void
   onSendToPrintImp: (handoff: PrintHandoff) => void
 }
@@ -98,6 +107,9 @@ export function PdfPrepTab({
   onClearHandoff,
   onSendToResizer,
   onSendToFolder,
+  onSendToColorStudio,
+  onSendToBleed,
+  onSendToProof,
   onSendToLabelImp,
   onSendToPrintImp,
 }: PdfPrepTabProps) {
@@ -418,6 +430,48 @@ export function PdfPrepTab({
       >
         <BookOpen />
         <span>Buklamaga →</span>
+      </Button>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() =>
+          onSendToColorStudio({
+            job_id: jobId,
+            filename: primaryFile,
+            source_label: sourceLabel,
+          })
+        }
+      >
+        <Palette />
+        <span>Rang →</span>
+      </Button>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() =>
+          onSendToBleed({
+            job_id: jobId,
+            filenames: [primaryFile],
+            source_label: sourceLabel,
+          })
+        }
+      >
+        <Crop />
+        <span>Bleed →</span>
+      </Button>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() =>
+          onSendToProof({
+            job_id: jobId,
+            filenames: [primaryFile],
+            source_label: sourceLabel,
+          })
+        }
+      >
+        <FileCheck2 />
+        <span>Tasdiqlash →</span>
       </Button>
       {zipFile && (
         <Button

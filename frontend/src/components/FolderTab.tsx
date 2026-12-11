@@ -8,11 +8,13 @@ import {
   Cylinder,
   Download,
   Eye,
+  FileCheck2,
   FileUp,
   FoldVertical,
   Layers,
   LayoutGrid,
   Loader2,
+  Palette,
   Plus,
   RotateCw,
   Trash2,
@@ -50,6 +52,7 @@ import {
   apiJson,
   jobCdrBundleUrl,
   jobFileUrl,
+  type ColorStudioHandoff,
   type FolderHandoff,
   type FolderInspectPage,
   type FolderInspectResponse,
@@ -59,6 +62,7 @@ import {
   type LabelHandoff,
   type PdfPrepHandoff,
   type PrintHandoff,
+  type ProofHandoff,
   type ResizerBorderMode,
 } from "@/lib/api"
 
@@ -68,6 +72,8 @@ interface FolderTabProps {
   onSendToLabelImp: (handoff: LabelHandoff) => void
   onSendToPrintImp: (handoff: PrintHandoff) => void
   onSendToPdfPrep: (handoff: PdfPrepHandoff) => void
+  onSendToColorStudio: (handoff: ColorStudioHandoff) => void
+  onSendToProof: (handoff: ProofHandoff) => void
 }
 
 interface FoldPairItem {
@@ -151,6 +157,8 @@ export function FolderTab({
   onSendToLabelImp,
   onSendToPrintImp,
   onSendToPdfPrep,
+  onSendToColorStudio,
+  onSendToProof,
 }: FolderTabProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const corel = useCorelSettings()
@@ -1508,6 +1516,41 @@ export function FolderTab({
               >
                 <Wrench />
                 <span>PDF Ustasiga →</span>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  onSendToColorStudio({
+                    job_id: result.job_id,
+                    filename: result.primary_file,
+                    source_label: `Buklama Etiketka`,
+                  })
+                }
+              >
+                <Palette />
+                <span>Rang →</span>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  onSendToProof({
+                    job_id: result.job_id,
+                    filenames:
+                      result.folded_files.length > 0
+                        ? result.folded_files
+                        : [result.primary_file],
+                    source_label: `Buklama Etiketka (${result.items_count} ta)`,
+                    sew_top_mm: parseFloat(sewStartMm) || 0,
+                    sew_bottom_mm: parseFloat(sewEndMm) || 0,
+                    fold_axis:
+                      preset === "horizontal-book" ? "vertical" : "horizontal",
+                  })
+                }
+              >
+                <FileCheck2 />
+                <span>Tasdiqlash →</span>
               </Button>
               {result.zip_file && (
                 <Button

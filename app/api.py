@@ -46,13 +46,16 @@ from app.corel_converter import (
 )
 from app.jobs import cleanup_old_jobs, get_job_output_file
 from app.services import (
+    bleed_dieline_service,
     claude_design_service,
     claude_terminal_service,
+    color_studio_service,
     extractor_service,
     folder_service,
     label_imp_service,
     pdf_prep_service,
     print_imp_service,
+    proof_service,
     resizer_service,
     sela_service,
     vdp_service,
@@ -1237,6 +1240,247 @@ async def vdp_run(body: VdpRunRequest) -> Dict[str, Any]:
             qty_column=body.qty_column,
             name_column=body.name_column,
             convert_to_curves=body.convert_to_curves,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+# ---------------------------------------------------------------------------
+# 4F. RANG USTASI (2A — COLOR INSPECTOR, MERGE/REPLACE & PLATES) ENDPOINTS
+# ---------------------------------------------------------------------------
+class ColorStudioReinspectRequest(BaseModel):
+    source_job_id: str
+    tolerance: float = 0.04
+
+
+class ColorStudioRunRequest(BaseModel):
+    source_job_id: str
+    actions: List[Dict[str, Any]]
+    export_plates: bool = True
+    mirror_x: bool = False
+    negative: bool = False
+    trapping_mm: float = 0.0
+    registration_marks: bool = False
+    tolerance: Optional[float] = None
+
+
+@app.post("/api/color-studio/inspect", dependencies=[Depends(require_auth)])
+async def color_studio_inspect(
+    file: Optional[UploadFile] = File(None),
+    from_job_id: Optional[str] = Form(None),
+    from_filename: Optional[str] = Form(None),
+    tolerance: float = Form(0.04),
+) -> Dict[str, Any]:
+    try:
+        uploaded = None
+        if file and file.filename:
+            uploaded = (file.filename, await file.read())
+        return await asyncio.to_thread(
+            color_studio_service.inspect_pdf_for_colors,
+            uploaded_file=uploaded,
+            from_job_id=from_job_id or None,
+            from_filename=from_filename or None,
+            tolerance=tolerance,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/color-studio/reinspect", dependencies=[Depends(require_auth)])
+async def color_studio_reinspect(body: ColorStudioReinspectRequest) -> Dict[str, Any]:
+    try:
+        return await asyncio.to_thread(
+            color_studio_service.reinspect_colors_in_job,
+            source_job_id=body.source_job_id,
+            tolerance=body.tolerance,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/color-studio/run", dependencies=[Depends(require_auth)])
+async def color_studio_run(body: ColorStudioRunRequest) -> Dict[str, Any]:
+    try:
+        return await asyncio.to_thread(
+            color_studio_service.run_color_studio_job,
+            source_job_id=body.source_job_id,
+            actions=body.actions,
+            export_plates=body.export_plates,
+            mirror_x=body.mirror_x,
+            negative=body.negative,
+            trapping_mm=body.trapping_mm,
+            registration_marks=body.registration_marks,
+            tolerance=body.tolerance,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+# ---------------------------------------------------------------------------
+# 4G. BLEED & PICHOQ (2B — AUTO-BLEED, CUTCONTOUR, CREASE, HOLE) ENDPOINTS
+# ---------------------------------------------------------------------------
+class BleedDielineRunRequest(BaseModel):
+    source_job_id: str
+    item_ids: Optional[List[str]] = None
+    bleed_mode: str = "edge_clamp"
+    bleed_top_mm: float = 2.0
+    bleed_bottom_mm: float = 2.0
+    bleed_left_mm: float = 2.0
+    bleed_right_mm: float = 2.0
+    solid_color_hex: str = "auto"
+    cut_enabled: bool = True
+    cut_spot_name: str = "CutContour"
+    cut_shape: str = "rect"
+    corner_radius_mm: float = 0.0
+    cut_inset_mm: float = 0.0
+    cut_stroke_pt: float = 0.25
+    include_cutcontour_on_design: bool = True
+    export_separate_dieline: bool = True
+    hole_enabled: bool = False
+    hole_diameter_mm: float = 4.0
+    hole_position: str = "top-center"
+    hole_offset_mm: float = 7.0
+    hole_custom_x_mm: Optional[float] = None
+    hole_custom_y_mm: Optional[float] = None
+    crease_enabled: bool = False
+    crease_axis: str = "horizontal"
+    crease_position_mm: Optional[float] = None
+
+
+@app.post("/api/bleed-dieline/inspect", dependencies=[Depends(require_auth)])
+async def bleed_dieline_inspect(
+    files: Optional[List[UploadFile]] = File(None),
+    from_job_id: Optional[str] = Form(None),
+    from_filenames_json: Optional[str] = Form(None),
+) -> Dict[str, Any]:
+    try:
+        uploaded: List[tuple[str, bytes]] = []
+        for f in (files or []):
+            if f.filename:
+                uploaded.append((f.filename, await f.read()))
+        handoff_names = json.loads(from_filenames_json) if from_filenames_json else None
+        return await asyncio.to_thread(
+            bleed_dieline_service.inspect_pdfs_for_bleed,
+            uploaded_files=uploaded,
+            from_job_id=from_job_id or None,
+            from_filenames=handoff_names,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/bleed-dieline/run", dependencies=[Depends(require_auth)])
+async def bleed_dieline_run(body: BleedDielineRunRequest) -> Dict[str, Any]:
+    try:
+        return await asyncio.to_thread(
+            bleed_dieline_service.run_bleed_dieline_job,
+            source_job_id=body.source_job_id,
+            item_ids=body.item_ids,
+            bleed_mode=body.bleed_mode,
+            bleed_top_mm=body.bleed_top_mm,
+            bleed_bottom_mm=body.bleed_bottom_mm,
+            bleed_left_mm=body.bleed_left_mm,
+            bleed_right_mm=body.bleed_right_mm,
+            solid_color_hex=body.solid_color_hex,
+            cut_enabled=body.cut_enabled,
+            cut_spot_name=body.cut_spot_name,
+            cut_shape=body.cut_shape,
+            corner_radius_mm=body.corner_radius_mm,
+            cut_inset_mm=body.cut_inset_mm,
+            cut_stroke_pt=body.cut_stroke_pt,
+            include_cutcontour_on_design=body.include_cutcontour_on_design,
+            export_separate_dieline=body.export_separate_dieline,
+            hole_enabled=body.hole_enabled,
+            hole_diameter_mm=body.hole_diameter_mm,
+            hole_position=body.hole_position,
+            hole_offset_mm=body.hole_offset_mm,
+            hole_custom_x_mm=body.hole_custom_x_mm,
+            hole_custom_y_mm=body.hole_custom_y_mm,
+            crease_enabled=body.crease_enabled,
+            crease_axis=body.crease_axis,
+            crease_position_mm=body.crease_position_mm,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+# ---------------------------------------------------------------------------
+# 4H. TASDIQLASH BLANKASI (2C — CLIENT PROOF SHEET GENERATOR) ENDPOINTS
+# ---------------------------------------------------------------------------
+class ProofRunRequest(BaseModel):
+    source_job_id: str
+    page_ids: Optional[List[str]] = None
+    language: str = "uz"
+    orientation: str = "landscape"
+    order_number: str = "№ 2026-001"
+    revision: str = "v1"
+    date_str: str = ""
+    client_name: str = ""
+    product_name: str = ""
+    material: str = "Satin / Neylon"
+    quantity: str = ""
+    finishing: str = ""
+    notes: str = ""
+    contact_footer: str = "PrintGoo  •  @printgoo  •  Toshkent"
+    pair_front_back: bool = True
+    show_trimbox: bool = True
+    sew_top_mm: float = 0.0
+    sew_bottom_mm: float = 0.0
+    sew_left_mm: float = 0.0
+    sew_right_mm: float = 0.0
+    fold_axis: str = "none"
+    colors: Optional[List[Dict[str, Any]]] = None
+
+
+@app.post("/api/proof/inspect", dependencies=[Depends(require_auth)])
+async def proof_inspect(
+    files: Optional[List[UploadFile]] = File(None),
+    from_job_id: Optional[str] = Form(None),
+    from_filenames_json: Optional[str] = Form(None),
+) -> Dict[str, Any]:
+    try:
+        uploaded: List[tuple[str, bytes]] = []
+        for f in (files or []):
+            if f.filename:
+                uploaded.append((f.filename, await f.read()))
+        handoff_names = json.loads(from_filenames_json) if from_filenames_json else None
+        return await asyncio.to_thread(
+            proof_service.inspect_pdfs_for_proof,
+            uploaded_files=uploaded,
+            from_job_id=from_job_id or None,
+            from_filenames=handoff_names,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/proof/run", dependencies=[Depends(require_auth)])
+async def proof_run(body: ProofRunRequest) -> Dict[str, Any]:
+    try:
+        return await asyncio.to_thread(
+            proof_service.run_proof_job,
+            source_job_id=body.source_job_id,
+            page_ids=body.page_ids,
+            language=body.language,
+            orientation=body.orientation,
+            order_number=body.order_number,
+            revision=body.revision,
+            date_str=body.date_str,
+            client_name=body.client_name,
+            product_name=body.product_name,
+            material=body.material,
+            quantity=body.quantity,
+            finishing=body.finishing,
+            notes=body.notes,
+            contact_footer=body.contact_footer,
+            pair_front_back=body.pair_front_back,
+            show_trimbox=body.show_trimbox,
+            sew_top_mm=body.sew_top_mm,
+            sew_bottom_mm=body.sew_bottom_mm,
+            sew_left_mm=body.sew_left_mm,
+            sew_right_mm=body.sew_right_mm,
+            fold_axis=body.fold_axis,
+            colors=body.colors,
         )
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))

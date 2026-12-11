@@ -2,10 +2,13 @@ import {
   Barcode,
   BookOpen,
   Cog,
+  Crop,
   Cylinder,
   Expand,
+  FileCheck2,
   LayoutGrid,
   LogOut,
+  Palette,
   PenTool,
   Scissors,
   Sparkles,
@@ -36,7 +39,10 @@ export type TabKey =
   | "extractor"
   | "resizer"
   | "pdf-prep"
+  | "color-studio"
+  | "bleed-dieline"
   | "vdp"
+  | "proof"
   | "label-imp"
   | "print-imp"
   | "ai-design"
@@ -145,6 +151,26 @@ export function AppSidebar({
               </SidebarMenuItem>
               <SidebarMenuItem>
                 <SidebarMenuButton
+                  isActive={activeTab === "color-studio"}
+                  tooltip="Rang Ustasi (Tahlil + Plyonka)"
+                  onClick={() => onSelectTab("color-studio")}
+                >
+                  <Palette />
+                  <span>Rang Ustasi</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  isActive={activeTab === "bleed-dieline"}
+                  tooltip="Bleed & Pichoq (CutContour)"
+                  onClick={() => onSelectTab("bleed-dieline")}
+                >
+                  <Crop />
+                  <span>Bleed & Pichoq</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton
                   isActive={activeTab === "vdp"}
                   tooltip="Razmer & Shtrixkod (VDP)"
                   onClick={() => onSelectTab("vdp")}
@@ -161,6 +187,24 @@ export function AppSidebar({
                 >
                   <LayoutGrid />
                   <span>Varaq Montaji</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+
+        <SidebarGroup>
+          <SidebarGroupLabel>Mijoz va nazorat</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  isActive={activeTab === "proof"}
+                  tooltip="Tasdiqlash Blankasi (Client Proof)"
+                  onClick={() => onSelectTab("proof")}
+                >
+                  <FileCheck2 />
+                  <span>Tasdiqlash Blankasi</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>

@@ -7,11 +7,13 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Crop,
   Crosshair,
   Cylinder,
   Download,
   Expand,
   Eye,
+  FileCheck2,
   FileSpreadsheet,
   FileUp,
   Hash,
@@ -58,10 +60,12 @@ import {
   apiJson,
   jobCdrBundleUrl,
   jobFileUrl,
+  type BleedDielineHandoff,
   type FolderHandoff,
   type LabelHandoff,
   type PdfPrepHandoff,
   type PrintHandoff,
+  type ProofHandoff,
   type ResizerHandoff,
   type VdpCoverMode,
   type VdpFieldSpec,
@@ -82,6 +86,8 @@ interface VdpTabProps {
   onSendToResizer: (handoff: ResizerHandoff) => void
   onSendToFolder: (handoff: FolderHandoff) => void
   onSendToPdfPrep: (handoff: PdfPrepHandoff) => void
+  onSendToBleed: (handoff: BleedDielineHandoff) => void
+  onSendToProof: (handoff: ProofHandoff) => void
 }
 
 const DEFAULT_COLUMNS = ["SIZE", "ART", "EAN13", "QTY"]
@@ -147,6 +153,8 @@ export function VdpTab({
   onSendToResizer,
   onSendToFolder,
   onSendToPdfPrep,
+  onSendToBleed,
+  onSendToProof,
 }: VdpTabProps) {
   const pdfInputRef = useRef<HTMLInputElement | null>(null)
   const dataInputRef = useRef<HTMLInputElement | null>(null)
@@ -1451,6 +1459,37 @@ export function VdpTab({
               >
                 <Wrench />
                 <span>PDF Ustasiga →</span>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  onSendToBleed({
+                    job_id: result.job_id,
+                    filenames:
+                      result.row_files.length > 0
+                        ? result.row_files
+                        : [result.primary_file],
+                    source_label: `VDP (${result.rows_count} variant)`,
+                  })
+                }
+              >
+                <Crop />
+                <span>Bleed →</span>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  onSendToProof({
+                    job_id: result.job_id,
+                    filenames: [result.primary_file],
+                    source_label: `VDP (${result.rows_count} variant)`,
+                  })
+                }
+              >
+                <FileCheck2 />
+                <span>Tasdiqlash →</span>
               </Button>
               {result.zip_file && (
                 <Button

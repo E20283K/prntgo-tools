@@ -3,6 +3,8 @@ import { ThemeProvider } from "next-themes"
 
 import { AiDesignTab } from "@/components/AiDesignTab"
 import { AppSidebar, type TabKey } from "@/components/AppSidebar"
+import { BleedTab } from "@/components/BleedTab"
+import { ColorTab } from "@/components/ColorTab"
 import { ExtractorTab } from "@/components/ExtractorTab"
 import { FolderTab } from "@/components/FolderTab"
 import { GearsTab } from "@/components/GearsTab"
@@ -11,6 +13,7 @@ import { LoginDialog } from "@/components/LoginDialog"
 import { ModeToggle } from "@/components/ModeToggle"
 import { PdfPrepTab } from "@/components/PdfPrepTab"
 import { PrintImpTab } from "@/components/PrintImpTab"
+import { ProofTab } from "@/components/ProofTab"
 import { ResizerTab } from "@/components/ResizerTab"
 import { SelaTab } from "@/components/SelaTab"
 import { VdpTab } from "@/components/VdpTab"
@@ -26,10 +29,13 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import {
   setUnauthorizedHandler,
   type AuthStatusResponse,
+  type BleedDielineHandoff,
+  type ColorStudioHandoff,
   type FolderHandoff,
   type LabelHandoff,
   type PdfPrepHandoff,
   type PrintHandoff,
+  type ProofHandoff,
   type ResizerHandoff,
   type VdpHandoff,
   type VectorCraftHandoff,
@@ -41,7 +47,10 @@ const TAB_TITLES: Record<TabKey, string> = {
   extractor: "Dizayn va Pichoq Ajratish",
   resizer: "Ramka O'lchami",
   "pdf-prep": "PDF Ustasi (Sahifa + Krivoy)",
+  "color-studio": "Rang Ustasi (Tahlil, Birlashtirish va Plyonka)",
+  "bleed-dieline": "Bleed & Pichoq (Avto-Bleed, CutContour, Bigovka)",
   vdp: "Razmer & Shtrixkod (Universal VDP)",
+  proof: "Tasdiqlash Blankasi (Client Proof Sheet)",
   "label-imp": "Val Montaji",
   "print-imp": "Varaq Montaji",
   "ai-design": "AI Dizayn & Skills (Claude Code + VectorCraft MCP)",
@@ -64,6 +73,13 @@ export default function App() {
     null
   )
   const [vdpHandoff, setVdpHandoff] = useState<VdpHandoff | null>(null)
+  const [colorHandoff, setColorHandoff] = useState<ColorStudioHandoff | null>(
+    null
+  )
+  const [bleedHandoff, setBleedHandoff] = useState<BleedDielineHandoff | null>(
+    null
+  )
+  const [proofHandoff, setProofHandoff] = useState<ProofHandoff | null>(null)
   const [vectorCraftHandoff, setVectorCraftHandoff] =
     useState<VectorCraftHandoff | null>(null)
 
@@ -120,6 +136,21 @@ export default function App() {
     setActiveTab("vdp")
   }
 
+  function handleSendToColorStudio(handoff: ColorStudioHandoff) {
+    setColorHandoff(handoff)
+    setActiveTab("color-studio")
+  }
+
+  function handleSendToBleed(handoff: BleedDielineHandoff) {
+    setBleedHandoff(handoff)
+    setActiveTab("bleed-dieline")
+  }
+
+  function handleSendToProof(handoff: ProofHandoff) {
+    setProofHandoff(handoff)
+    setActiveTab("proof")
+  }
+
   function handleOpenInVectorCraft(handoff: VectorCraftHandoff) {
     setVectorCraftHandoff(handoff)
     setActiveTab("vectorcraft")
@@ -157,7 +188,10 @@ export default function App() {
                 activeTab === "resizer" ||
                 activeTab === "folder" ||
                 activeTab === "pdf-prep" ||
+                activeTab === "color-studio" ||
+                activeTab === "bleed-dieline" ||
                 activeTab === "vdp" ||
+                activeTab === "proof" ||
                 activeTab === "ai-design" ||
                 activeTab === "vectorcraft"
                   ? "max-w-[1800px]"
@@ -178,6 +212,8 @@ export default function App() {
                   onSendToLabelImp={handleSendToLabelImp}
                   onSendToPrintImp={handleSendToPrintImp}
                   onSendToPdfPrep={handleSendToPdfPrep}
+                  onSendToColorStudio={handleSendToColorStudio}
+                  onSendToProof={handleSendToProof}
                 />
               </div>
 
@@ -187,6 +223,9 @@ export default function App() {
                   onSendToFolder={handleSendToFolder}
                   onSendToPdfPrep={handleSendToPdfPrep}
                   onSendToVdp={handleSendToVdp}
+                  onSendToColorStudio={handleSendToColorStudio}
+                  onSendToBleed={handleSendToBleed}
+                  onSendToProof={handleSendToProof}
                   onSendToLabelImp={handleSendToLabelImp}
                   onSendToPrintImp={handleSendToPrintImp}
                 />
@@ -198,6 +237,8 @@ export default function App() {
                   onClearHandoff={() => setResizerHandoff(null)}
                   onSendToFolder={handleSendToFolder}
                   onSendToPdfPrep={handleSendToPdfPrep}
+                  onSendToColorStudio={handleSendToColorStudio}
+                  onSendToProof={handleSendToProof}
                   onSendToLabelImp={handleSendToLabelImp}
                   onSendToPrintImp={handleSendToPrintImp}
                 />
@@ -209,8 +250,33 @@ export default function App() {
                   onClearHandoff={() => setPdfPrepHandoff(null)}
                   onSendToResizer={handleSendToResizer}
                   onSendToFolder={handleSendToFolder}
+                  onSendToColorStudio={handleSendToColorStudio}
+                  onSendToBleed={handleSendToBleed}
+                  onSendToProof={handleSendToProof}
                   onSendToLabelImp={handleSendToLabelImp}
                   onSendToPrintImp={handleSendToPrintImp}
+                />
+              </div>
+
+              <div className={activeTab === "color-studio" ? "block" : "hidden"}>
+                <ColorTab
+                  handoff={colorHandoff}
+                  onClearHandoff={() => setColorHandoff(null)}
+                  onSendToLabelImp={handleSendToLabelImp}
+                  onSendToPrintImp={handleSendToPrintImp}
+                  onSendToProof={handleSendToProof}
+                />
+              </div>
+
+              <div
+                className={activeTab === "bleed-dieline" ? "block" : "hidden"}
+              >
+                <BleedTab
+                  handoff={bleedHandoff}
+                  onClearHandoff={() => setBleedHandoff(null)}
+                  onSendToPrintImp={handleSendToPrintImp}
+                  onSendToProof={handleSendToProof}
+                  onSendToPdfPrep={handleSendToPdfPrep}
                 />
               </div>
 
@@ -223,6 +289,15 @@ export default function App() {
                   onSendToResizer={handleSendToResizer}
                   onSendToFolder={handleSendToFolder}
                   onSendToPdfPrep={handleSendToPdfPrep}
+                  onSendToBleed={handleSendToBleed}
+                  onSendToProof={handleSendToProof}
+                />
+              </div>
+
+              <div className={activeTab === "proof" ? "block" : "hidden"}>
+                <ProofTab
+                  handoff={proofHandoff}
+                  onClearHandoff={() => setProofHandoff(null)}
                 />
               </div>
 

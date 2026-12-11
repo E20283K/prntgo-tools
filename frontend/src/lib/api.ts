@@ -853,5 +853,208 @@ export interface VdpRunResponse {
   zip_file?: string | null
 }
 
+// ---------------------------------------------------------------------------
+// Phase 2A: Rang Ustasi (Color Studio & Separation Plates)
+// ---------------------------------------------------------------------------
+export interface ColorStudioHandoff {
+  job_id: string
+  filename: string
+  source_label?: string
+}
+
+export interface StudioColorSwatch {
+  id: string
+  name: string
+  hex: string
+  rgb: [number, number, number]
+  cmyk_pct: [number, number, number, number]
+  space: "CMYK" | "RGB" | "Gray" | "Spot" | string
+  spot_name?: string | null
+  object_count: number
+  is_black_like: boolean
+}
+
+export interface ColorStudioInspectResponse {
+  source_job_id: string
+  tool: string
+  filename: string
+  stored_filename: string
+  page_count: number
+  width_mm: number
+  height_mm: number
+  tolerance: number
+  preview_file: string
+  preview_px: [number, number]
+  colors: StudioColorSwatch[]
+}
+
+export interface ColorPlateItem {
+  index: number
+  swatch: StudioColorSwatch
+  filename: string
+  thumb_file: string
+  width_mm: number
+  height_mm: number
+  size_kb: number
+}
+
+export interface ColorStudioRunResponse {
+  job_id: string
+  tool: string
+  source_job_id: string
+  remapped_file: string
+  remapped_thumb: string
+  final_colors: StudioColorSwatch[]
+  plates_count: number
+  plates: ColorPlateItem[]
+  plate_files: string[]
+  combined_plates_file?: string | null
+  primary_file: string
+  output_files: ExtractorOutputFileItem[]
+  zip_file?: string | null
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2B: Bleed & Pichoq (Auto-Bleed, CutContour, Crease, Hangtag Hole)
+// ---------------------------------------------------------------------------
+export type BleedMode = "edge_clamp" | "mirror" | "solid" | "none"
+export type CutShape = "rect" | "circle" | "pill"
+export type HolePosition =
+  | "top-center"
+  | "top-left"
+  | "top-right"
+  | "left-center"
+  | "custom"
+
+export interface BleedDielineHandoff {
+  job_id: string
+  filenames: string[]
+  source_label?: string
+}
+
+export interface BleedInspectItem {
+  id: string
+  index: number
+  file_index: number
+  filename: string
+  stored_filename: string
+  page_index: number
+  page_number: number
+  label: string
+  media_w_mm: number
+  media_h_mm: number
+  trim_w_mm: number
+  trim_h_mm: number
+  existing_bleed_mm: number
+  edge_color_hex: string
+  preview_file: string
+  preview_px: [number, number]
+}
+
+export interface BleedInspectResponse {
+  source_job_id: string
+  tool: string
+  files_count: number
+  total_pages: number
+  source_files: ResizerSourceFileMeta[]
+  items: BleedInspectItem[]
+}
+
+export interface BleedRunOutputItem {
+  index: number
+  label: string
+  design_file: string
+  dieline_file?: string | null
+  thumb_file: string
+  size_kb: number
+  trim_w_mm: number
+  trim_h_mm: number
+  full_w_mm: number
+  full_h_mm: number
+  bleed_mode: string
+  has_cutcontour: boolean
+  has_crease: boolean
+  cut_spot_name?: string | null
+}
+
+export interface BleedRunResponse {
+  job_id: string
+  tool: string
+  source_job_id: string
+  items_count: number
+  items: BleedRunOutputItem[]
+  design_files: string[]
+  dieline_files: string[]
+  combined_design_file?: string | null
+  combined_dieline_file?: string | null
+  primary_file: string
+  primary_dieline_file?: string | null
+  trim_w_mm: number
+  trim_h_mm: number
+  output_files: ExtractorOutputFileItem[]
+  zip_file?: string | null
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2C: Tasdiqlash Blankasi (Client Proof Sheet Generator)
+// ---------------------------------------------------------------------------
+export type ProofLanguage = "uz" | "ru" | "en"
+export type ProofOrientation = "landscape" | "portrait"
+
+export interface ProofHandoff {
+  job_id: string
+  filenames: string[]
+  source_label?: string
+  sew_top_mm?: number
+  sew_bottom_mm?: number
+  fold_axis?: "none" | "horizontal" | "vertical"
+}
+
+export interface ProofColorItem {
+  name: string
+  hex: string
+  cmyk_label: string
+}
+
+export interface ProofInspectPage {
+  id: string
+  index: number
+  file_index: number
+  filename: string
+  stored_filename: string
+  page_index: number
+  label: string
+  width_mm: number
+  height_mm: number
+  media_w_mm: number
+  media_h_mm: number
+  existing_bleed_mm: number
+  preview_file: string
+}
+
+export interface ProofInspectResponse {
+  source_job_id: string
+  tool: string
+  files_count: number
+  total_pages: number
+  source_files: ResizerSourceFileMeta[]
+  pages: ProofInspectPage[]
+  detected_colors: ProofColorItem[]
+}
+
+export interface ProofRunResponse {
+  job_id: string
+  tool: string
+  source_job_id: string
+  sheet_count: number
+  language: ProofLanguage
+  orientation: ProofOrientation
+  pdf_file: string
+  pdf_size_kb: number
+  png_files: string[]
+  primary_png: string
+  zip_file?: string | null
+}
+
 
 
