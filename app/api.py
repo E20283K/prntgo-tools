@@ -1768,6 +1768,32 @@ async def ai_design_generate_start(
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@app.post("/api/ai-design/jobs/{job_id}/refine/start", dependencies=[Depends(require_auth)])
+async def ai_design_refine_start(
+    job_id: str,
+    prompt: str = Form(...),
+    model: Optional[str] = Form(None),
+    files: Optional[List[UploadFile]] = File(None),
+) -> Dict[str, Any]:
+    """Follow-up change to a finished design; poll it through /generate/runs/{run_id}."""
+    try:
+        if not prompt.strip():
+            raise ValueError("Qanday o'zgartirish kerakligini yozing.")
+        uploaded_files: List[tuple[str, bytes]] = []
+        for f in (files or []):
+            if f.filename:
+                uploaded_files.append((f.filename, await f.read()))
+        return claude_design_service.start_ai_design_run(
+            job_fn=claude_design_service.run_ai_design_refine,
+            parent_job_id=job_id,
+            prompt=prompt,
+            model=model,
+            uploaded_files=uploaded_files,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @app.get("/api/ai-design/generate/runs/{run_id}", dependencies=[Depends(require_auth)])
 def ai_design_generate_status(run_id: str, since: int = Query(0, ge=0)) -> Dict[str, Any]:
     try:

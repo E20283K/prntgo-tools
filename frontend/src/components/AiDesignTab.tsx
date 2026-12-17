@@ -75,6 +75,7 @@ import {
   type VdpHandoff,
   type VectorCraftHandoff,
 } from "@/lib/api"
+import { filesFromClipboard } from "@/lib/clipboard"
 
 type AiDesignRunStatus = "running" | "done" | "error" | "cancelled"
 
@@ -312,6 +313,10 @@ export function AiDesignTab({
   }, [runLogs])
   const [result, setResult] = useState<AiDesignGenerateResponse | null>(null)
   const [activePdfFile, setActivePdfFile] = useState<string | null>(null)
+  // Every result of this conversation, oldest first, so a follow-up can be undone
+  const [versions, setVersions] = useState<AiDesignGenerateResponse[]>([])
+  const [refineText, setRefineText] = useState("")
+  const [refineFiles, setRefineFiles] = useState<File[]>([])
   const resultPdfFiles = result
     ? result.pdf_files && result.pdf_files.length > 0
       ? result.pdf_files
@@ -665,11 +670,12 @@ export function AiDesignTab({
     }
   }
 
-  async function handleGenerateDesign() {
-    if (!prompt.trim()) {
-      toast.error("Dizayn topshirig'ini kiriting.")
-      return
-    }
+  // Start a design run and follow its live log until it finishes
+  async function runDesignJob(
+    url: string,
+    body: FormData,
+    onDone: (result: AiDesignGenerateResponse) => void
+  ) {
     const myToken = ++pollTokenRef.current
     setGenerating(true)
     setStopping(false)
@@ -678,28 +684,7 @@ export function AiDesignTab({
     setRunStatus("running")
     setRunId(null)
     try {
-      const fd = new FormData()
-      fd.append("prompt", prompt.trim())
-      fd.append("auto_route_skills", autoRouteSkills ? "true" : "false")
-      if (!autoRouteSkills) {
-        fd.append("skill_slugs_json", JSON.stringify(selectedSkills))
-      }
-      fd.append("asset_names_json", JSON.stringify(selectedAssets))
-      if (!keepOriginalPdfSize) {
-        if (widthMm.trim()) fd.append("width_mm", widthMm.trim())
-        if (heightMm.trim()) fd.append("height_mm", heightMm.trim())
-      }
-      fd.append("output_basename", outputBasename.trim() || "design")
-      if (sourceJobId && sourceFilename) {
-        fd.append("source_job_id", sourceJobId)
-        fd.append("source_filename", sourceFilename)
-      }
-      inputFiles.forEach((f) => fd.append("files", f))
-
-      const startRes = await apiFetch("/api/ai-design/generate/start", {
-        method: "POST",
-        body: fd,
-      })
+      const startRes = await apiFetch(url, { method: "POST", body })
       const { run_id } = (await startRes.json()) as { run_id: string }
       setRunId(run_id)
 
@@ -728,9 +713,7 @@ export function AiDesignTab({
         setRunStatus(snap.status)
 
         if (snap.status === "done" && snap.result) {
-          setResult(snap.result)
-          setActivePdfFile(snap.result.pdf_file ?? null)
-          toast.success("Dizayn muvaffaqiyatli generatsiya qilindi!")
+          onDone(snap.result)
           break
         }
         if (snap.status === "cancelled") {
@@ -752,6 +735,67 @@ export function AiDesignTab({
         setStopping(false)
       }
     }
+  }
+
+  async function handleGenerateDesign() {
+    if (!prompt.trim()) {
+      toast.error("Dizayn topshirig'ini kiriting.")
+      return
+    }
+      const fd = new FormData()
+      fd.append("prompt", prompt.trim())
+      fd.append("auto_route_skills", autoRouteSkills ? "true" : "false")
+      if (!autoRouteSkills) {
+        fd.append("skill_slugs_json", JSON.stringify(selectedSkills))
+      }
+      fd.append("asset_names_json", JSON.stringify(selectedAssets))
+      if (!keepOriginalPdfSize) {
+        if (widthMm.trim()) fd.append("width_mm", widthMm.trim())
+        if (heightMm.trim()) fd.append("height_mm", heightMm.trim())
+      }
+      fd.append("output_basename", outputBasename.trim() || "design")
+      if (sourceJobId && sourceFilename) {
+        fd.append("source_job_id", sourceJobId)
+        fd.append("source_filename", sourceFilename)
+      }
+      inputFiles.forEach((f) => fd.append("files", f))
+
+    await runDesignJob("/api/ai-design/generate/start", fd, (next) => {
+      setResult(next)
+      setVersions([next])
+      setActivePdfFile(next.pdf_file ?? null)
+      toast.success("Dizayn muvaffaqiyatli generatsiya qilindi!")
+    })
+  }
+
+  async function handleRefineDesign() {
+    if (!result || generating) return
+    if (!refineText.trim()) {
+      toast.error("Qanday o'zgartirish kerakligini yozing.")
+      return
+    }
+    const fd = new FormData()
+    fd.append("prompt", refineText.trim())
+    refineFiles.forEach((f) => fd.append("files", f))
+    await runDesignJob(
+      `/api/ai-design/jobs/${encodeURIComponent(result.job_id)}/refine/start`,
+      fd,
+      (next) => {
+        setResult(next)
+        setVersions((prev) => [...prev, next])
+        setActivePdfFile(next.pdf_file ?? null)
+        setRefineText("")
+        setRefineFiles([])
+        toast.success("O'zgartirish kiritildi!")
+      }
+    )
+  }
+
+  function handleRefinePaste(e: ClipboardEvent) {
+    const files = filesFromClipboard(e.clipboardData)
+    if (files.length === 0) return
+    e.preventDefault()
+    setRefineFiles((prev) => [...prev, ...files])
   }
 
   async function handleStopGeneration() {
@@ -1807,10 +1851,118 @@ export function AiDesignTab({
                     </CardContent>
                   </Card>
 
+                  {/* Follow-up changes continue the same Claude session */}
+                  <Card>
+                    <CardHeader className="pb-2">
+                      <CardTitle className="flex items-center gap-2 text-sm">
+                        <PenTool className="size-4 text-primary" />
+                        O'zgartirish kiritish
+                      </CardTitle>
+                      <CardDescription className="text-xs">
+                        Shu dizayn ustida davom etadi, noldan chizilmaydi.
+                        Skrinshotni Ctrl+V bilan qo'yishingiz mumkin.
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-2">
+                      {versions.length > 1 && (
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                          <span className="text-muted-foreground">Versiya:</span>
+                          {versions.map((v, i) => (
+                            <Button
+                              key={v.job_id}
+                              size="sm"
+                              variant={
+                                v.job_id === result.job_id ? "default" : "outline"
+                              }
+                              className="h-6 px-2 text-xs"
+                              disabled={generating}
+                              onClick={() => {
+                                setResult(v)
+                                setActivePdfFile(v.pdf_file ?? null)
+                              }}
+                            >
+                              v{i + 1}
+                            </Button>
+                          ))}
+                        </div>
+                      )}
+
+                      <textarea
+                        value={refineText}
+                        onChange={(e) => setRefineText(e.target.value)}
+                        onPaste={handleRefinePaste}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                            e.preventDefault()
+                            void handleRefineDesign()
+                          }
+                        }}
+                        rows={3}
+                        aria-label="O'zgartirish so'rovi"
+                        placeholder="Masalan: brend nomini kattaroq qil, fonni to'q ko'k qil... (Ctrl+Enter — yuborish)"
+                        className="flex w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-2xs focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                      />
+
+                      {refineFiles.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {refineFiles.map((f, i) => (
+                            <Badge
+                              key={`${f.name}-${i}`}
+                              variant="secondary"
+                              className="gap-1 font-mono text-[11px]"
+                            >
+                              {f.name}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setRefineFiles((prev) =>
+                                    prev.filter((_, idx) => idx !== i)
+                                  )
+                                }
+                                aria-label={`${f.name} ni olib tashlash`}
+                              >
+                                <XCircle className="size-3" />
+                              </button>
+                            </Badge>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="cursor-pointer text-xs text-muted-foreground underline">
+                          <input
+                            type="file"
+                            multiple
+                            className="hidden"
+                            onChange={(e) => {
+                              const picked = Array.from(e.target.files ?? [])
+                              setRefineFiles((prev) => [...prev, ...picked])
+                              e.target.value = ""
+                            }}
+                          />
+                          Fayl biriktirish
+                        </label>
+                        <Button
+                          size="sm"
+                          className="gap-1.5"
+                          onClick={() => void handleRefineDesign()}
+                          disabled={generating || !refineText.trim()}
+                        >
+                          {generating ? (
+                            <Loader2 className="size-3.5 animate-spin" />
+                          ) : (
+                            <Sparkles className="size-3.5" />
+                          )}
+                          O'zgartirishni yuborish
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+
                   {/* PDF Interactive Preview */}
                   {selectedPdfFile && (
                     <PdfPreview
-                      key={selectedPdfFile}
+                      key={`${result.job_id}/${selectedPdfFile}`}
                       src={jobFileUrl(result.job_id, selectedPdfFile, true)}
                       title={selectedPdfFile}
                       downloadUrl={jobFileUrl(result.job_id, selectedPdfFile)}

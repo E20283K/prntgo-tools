@@ -13,7 +13,7 @@ import threading
 import time
 import zipfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import fitz  # PyMuPDF
 
@@ -35,7 +35,14 @@ from app.config import (
     TOOLS_NPM_BIN_DIR,
     VECTORCRAFT_WEB_DIR,
 )
-from app.jobs import bundle_job_outputs_zip, create_job, get_job_dir, get_job_output_file, save_job_meta
+from app.jobs import (
+    bundle_job_outputs_zip,
+    create_job,
+    get_job_dir,
+    get_job_output_file,
+    load_job_meta,
+    save_job_meta,
+)
 
 logger = logging.getLogger("printhub.claude_design")
 
@@ -1670,6 +1677,7 @@ def _run_claude_streaming(cmd: List[str], env: Dict[str, str], run: GenerationRu
         "last_text": "",
         "cost_usd": None,
         "num_turns": None,
+        "session_id": None,
         "raw_lines": [],
     }
 
@@ -1700,6 +1708,8 @@ def _run_claude_streaming(cmd: List[str], env: Dict[str, str], run: GenerationRu
 
     def handle_event(obj: Dict[str, Any]) -> None:
         etype = obj.get("type")
+        if obj.get("session_id"):
+            out["session_id"] = obj["session_id"]
         if etype == "system" and obj.get("subtype") == "init":
             servers = obj.get("mcp_servers") or []
             srv = ", ".join(f"{s.get('name')} ({s.get('status')})" for s in servers if isinstance(s, dict))
@@ -1783,8 +1793,10 @@ def _cleanup_old_runs() -> None:
             _RUNS.pop(rid, None)
 
 
-def start_ai_design_run(**kwargs: Any) -> Dict[str, Any]:
-    """Start run_ai_design_job in a background thread and return its run_id immediately."""
+def start_ai_design_run(
+    job_fn: Optional[Callable[..., Dict[str, Any]]] = None, **kwargs: Any
+) -> Dict[str, Any]:
+    """Start a design job (new by default) in a background thread and return its run_id."""
     _cleanup_old_runs()
     run = GenerationRun()
     with _RUNS_LOCK:
@@ -1792,7 +1804,7 @@ def start_ai_design_run(**kwargs: Any) -> Dict[str, Any]:
 
     def worker() -> None:
         try:
-            run.result = run_ai_design_job(run=run, **kwargs)
+            run.result = (job_fn or run_ai_design_job)(run=run, **kwargs)
             run.status = "done"
         except GenerationCancelled as e:
             run.status = "cancelled"
@@ -1823,6 +1835,28 @@ def cancel_ai_design_run(run_id: str) -> Dict[str, Any]:
         run.log("To'xtatish so'rovi yuborildi...", kind="info")
         run.cancel()
     return {"run_id": run.run_id, "status": run.status}
+
+
+def _build_design_cmd(
+    claude_bin: str, prompt: str, model: Optional[str] = None, resume: Optional[str] = None
+) -> List[str]:
+    cmd = [
+        claude_bin,
+        "-p",
+        prompt,
+        "--mcp-config",
+        str(CLAUDE_MCP_CONFIG_PATH),
+        "--allowedTools",
+        "mcp__vectorcraft__*,Read,Write,Edit,Glob,Grep,Bash,Skill",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+    ]
+    if resume:
+        cmd.extend(["--resume", resume, "--fork-session"])
+    if model and model.strip():
+        cmd.extend(["--model", model.strip()])
+    return cmd
 
 
 def run_ai_design_job(
@@ -2026,20 +2060,7 @@ def run_ai_design_job(
 
     full_prompt = "\n".join(prompt_sections)
 
-    cmd: List[str] = [
-        claude_bin,
-        "-p",
-        full_prompt,
-        "--mcp-config",
-        str(CLAUDE_MCP_CONFIG_PATH),
-        "--allowedTools",
-        "mcp__vectorcraft__*,Read,Write,Edit,Glob,Grep,Bash,Skill",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-    ]
-    if model and model.strip():
-        cmd.extend(["--model", model.strip()])
+    cmd = _build_design_cmd(claude_bin, full_prompt, model)
 
     started_at = time.time()
     env = _build_claude_env()
@@ -2088,6 +2109,7 @@ def run_ai_design_job(
         "height_mm": height_mm,
         "duration_sec": duration_sec,
         "assistant_reply": assistant_reply,
+        "claude_session_id": stream["session_id"],
         "conversion_notes": conversion_notes,
         "outputs": [f["filename"] for f in outputs_payload["output_files"]],
     }
@@ -2106,6 +2128,186 @@ def run_ai_design_job(
         "num_turns": num_turns,
         "conversion_notes": conversion_notes,
         "routing": routing,
+        "width_mm": width_mm,
+        "height_mm": height_mm,
+        **outputs_payload,
+    }
+
+
+def _carry_forward_outputs(previous_dir: Path, out_dir: Path) -> List[str]:
+    """Copy over every previous design (by file stem) that this revision did not rewrite."""
+    rewritten = {p.stem.lower() for p in out_dir.iterdir() if p.is_file()}
+    carried: List[str] = []
+    for p in sorted(previous_dir.iterdir()):
+        if p.is_file() and p.stem.lower().removesuffix("_preview") not in rewritten:
+            shutil.copy2(p, out_dir / p.name)
+            carried.append(p.name)
+    return carried
+
+
+def run_ai_design_refine(
+    parent_job_id: str,
+    prompt: str,
+    uploaded_files: Optional[List[Tuple[str, bytes]]] = None,
+    model: Optional[str] = None,
+    run: Optional["GenerationRun"] = None,
+) -> Dict[str, Any]:
+    """
+    Apply a follow-up change to a finished design job. The Claude Code session is resumed
+    (forked, so any earlier version can be refined again) and the result is saved as a new job.
+    """
+    if run is None:
+        run = GenerationRun()
+    ensure_claude_workspace()
+    clean_prompt = prompt.strip()
+    if not clean_prompt:
+        raise ValueError("Qanday o'zgartirish kerakligini yozing.")
+
+    parent_dir = get_job_dir(parent_job_id)
+    parent = load_job_meta(parent_job_id)
+    if parent.get("tool") != "vcraft" or not parent.get("outputs"):
+        raise ValueError("Bu job AI dizayn natijasi emas, uni davom ettirib bo'lmaydi.")
+
+    claude_bin = shutil.which("claude")
+    if not claude_bin:
+        raise RuntimeError("Serverda Claude Code CLI ('claude') o'rnatilmagan.")
+
+    job_id, job_dir = create_job("vcraft")
+    in_dir = job_dir / "inputs"
+    out_dir = (job_dir / "outputs").resolve()
+    qa_dir = (job_dir / "qa").resolve()
+    previous_dir = (in_dir / "previous").resolve()
+    previous_dir.mkdir(parents=True, exist_ok=True)
+
+    # Copy the sources into the new job so they outlive the parent's TTL cleanup
+    for name in parent["outputs"]:
+        src = parent_dir / "outputs" / Path(name).name
+        if src.is_file():
+            shutil.copy2(src, previous_dir / src.name)
+    previous_files = sorted(p for p in previous_dir.iterdir() if p.is_file())
+    if not previous_files:
+        raise ValueError("Oldingi natija fayllari topilmadi (muddati o'tgan bo'lishi mumkin).")
+
+    attachments: List[Path] = []
+    for fname, fbytes in uploaded_files or []:
+        safe_in = Path(fname).name
+        if safe_in and fbytes:
+            path = in_dir / safe_in
+            path.write_bytes(fbytes)
+            attachments.append(path.resolve())
+
+    routing = parent.get("routing") or {}
+    width_mm = parent.get("width_mm")
+    height_mm = parent.get("height_mm")
+    skills: List[str] = parent.get("skill_slugs") or []
+    stem = Path(parent["outputs"][0]).stem
+
+    sections = [
+        "## Tuzatish so'rovi (oldingi dizaynning davomi)",
+        clean_prompt,
+        "\n## Oldingi natija fayllari (manba — ustidan yozmang)",
+        "\n".join(f"- `{p}`" for p in previous_files),
+        "\n## Qoidalar",
+        "- Dizaynni noldan qayta yaratmang: oldingi faylni oching va FAQAT so'ralgan o'zgarishlarni kiriting.",
+        f"- O'zgargan fayllarni AYNAN SHU nomlar bilan yangi `{out_dir}` papkasiga saqlang. "
+        "Avval ko'rsatilgan chiqish manzillari endi amal qilmaydi.",
+        "- O'zgarmagan fayllarni qayta saqlash shart emas, ularni backend o'zi ko'chiradi.",
+    ]
+    if attachments:
+        sections.append(
+            "\n## Qo'shimcha biriktirilgan fayllar (rasm bo'lsa `Read` bilan ko'ring)\n"
+            + "\n".join(f"- `{p}`" for p in attachments)
+        )
+    if routing.get("mode") == "pdf_vectorize":
+        sections.append(
+            "\n## Tekshiruv\n- PDF ni joyida (PyMuPDF) tahrirlang, so'ng `verify_pdf.py` ni yurgizib, natija rasmini `Read` bilan ko'ring."
+        )
+    else:
+        audit = (CLAUDE_SKILLS_DIR / "vectorcraft-master" / "scripts" / "render_audit.py").resolve()
+        dims = f" --width-mm {width_mm:g} --height-mm {height_mm:g}" if width_mm and height_mm else ""
+        sections.append(
+            "\n## Tekshiruv\n- `.vectorcraft` va `.pdf` ni saqlang, so'ng quyidagini yurgizing va render rasmini `Read` bilan ko'ring:\n"
+            f"  `python \"{audit}\" \"{out_dir / (stem + '.pdf')}\" --out \"{qa_dir}\"{dims} --safe-mm 2.5`"
+        )
+    sections.append("\nYakunda nimani o'zgartirganingizni o'zbek tilida qisqa yozing.")
+    follow_up = "\n".join(sections)
+
+    # Used when the old session cannot be resumed: hand Claude the context it would have had
+    context = [
+        "Siz PrintGoo platformasida bosmaga tayyor CMYK vektor dizaynlar yaratuvchi AI bosh dizaynersiz.",
+        f"\n## Asl topshiriq\n{parent.get('prompt', '')}",
+        f"\n## Oldingi hisobot\n{parent.get('assistant_reply', '')}",
+    ]
+    skill_paths = [(CLAUDE_SKILLS_DIR / Path(s).name / "SKILL.md").resolve() for s in skills]
+    skill_lines = [f"- `{p}`" for p in skill_paths if p.is_file()]
+    if skill_lines:
+        context.append("\n## Avval o'qiladigan skillar\n" + "\n".join(skill_lines))
+    fresh_prompt = "\n".join(context) + "\n\n" + follow_up
+
+    env = _build_claude_env()
+    run.job_id = job_id
+    started_at = time.time()
+    session_id = parent.get("claude_session_id")
+    if session_id:
+        run.log("Oldingi Claude sessiyasi davom ettirilmoqda...", kind="info")
+        cmd = _build_design_cmd(claude_bin, follow_up, model, resume=session_id)
+        stream = _run_claude_streaming(cmd, env, run)
+        # Failed before the model said anything: the session is gone or unreadable
+        resume_failed = (
+            (stream["returncode"] != 0 or stream["is_error"])
+            and not stream["last_text"]
+            and not stream["cancelled"]
+            and not stream["timed_out"]
+            and not any(out_dir.iterdir())
+        )
+    if not session_id or resume_failed:
+        run.log("Oldingi sessiya topilmadi, kontekst bilan yangi sessiya ochilmoqda...", kind="info")
+        stream = _run_claude_streaming(_build_design_cmd(claude_bin, fresh_prompt, model), env, run)
+    duration_sec = round(time.time() - started_at, 1)
+
+    if stream["cancelled"]:
+        run.log("Generatsiya foydalanuvchi tomonidan to'xtatildi.", kind="error")
+        raise GenerationCancelled("Generatsiya to'xtatildi.")
+    if stream["timed_out"]:
+        raise RuntimeError(f"Claude Code javob kutish vaqti ({AI_DESIGN_TIMEOUT_SEC} soniya) tugadi.")
+
+    raw_tail = _strip_ansi("\n".join(stream["raw_lines"][-40:]))
+    assistant_reply = stream["result_text"] or stream["last_text"] or raw_tail
+    changed = any(out_dir.iterdir())
+    if (stream["returncode"] != 0 or stream["is_error"]) and not changed:
+        raise RuntimeError(assistant_reply or f"Claude Code xatolik bilan yakunlandi (kod {stream['returncode']}).")
+
+    conversion_notes = _ensure_dual_outputs(out_dir, stem)
+    _carry_forward_outputs(previous_dir, out_dir)
+    if not changed:
+        conversion_notes.append("Fayllar o'zgarmadi: Claude faqat javob qaytardi.")
+    outputs_payload = _collect_job_outputs_payload(job_id, out_dir)
+
+    save_job_meta(
+        job_id,
+        {
+            **parent,
+            "job_id": job_id,
+            "parent_job_id": parent_job_id,
+            "created_at": time.time(),
+            "prompt": f"{parent.get('prompt', '')}\n\nTuzatish: {clean_prompt}",
+            "duration_sec": duration_sec,
+            "assistant_reply": assistant_reply,
+            "claude_session_id": stream["session_id"],
+            "conversion_notes": conversion_notes,
+            "outputs": [f["filename"] for f in outputs_payload["output_files"]],
+        },
+    )
+    run.log(f"Tayyor! Yangi versiya: {job_id}, {duration_sec} s", kind="success")
+
+    return {
+        "job_id": job_id,
+        "assistant_reply": assistant_reply,
+        "duration_sec": duration_sec,
+        "cost_usd": stream["cost_usd"],
+        "num_turns": stream["num_turns"],
+        "conversion_notes": conversion_notes,
+        "routing": routing or None,
         "width_mm": width_mm,
         "height_mm": height_mm,
         **outputs_payload,

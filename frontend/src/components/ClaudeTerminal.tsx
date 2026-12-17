@@ -59,6 +59,7 @@ import {
   type VdpHandoff,
   type VectorCraftHandoff,
 } from "@/lib/api"
+import { filesFromClipboard } from "@/lib/clipboard"
 
 const OUTPUTS_POLL_MS = 4000
 
@@ -211,6 +212,12 @@ export function ClaudeTerminal({
         term.open(containerRef.current)
         fitAddon.fit()
 
+        // By default xterm sends Ctrl+V to the PTY and swallows the browser's paste,
+        // so the server-side CLI would look for an image in the *server's* clipboard
+        term.attachCustomKeyEventHandler(
+          (ev) => !((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.code === "KeyV")
+        )
+
         term.onData((data) => {
           const ws = wsRef.current
           if (ws && ws.readyState === WebSocket.OPEN) {
@@ -336,18 +343,20 @@ export function ClaudeTerminal({
     }
   }
 
-  async function handleUploadFileToTerminal(file: File) {
+  async function handleUploadFilesToTerminal(files: File[]) {
     setUploading(true)
     try {
-      const fd = new FormData()
-      fd.append("file", file)
-      const res = await apiFetch("/api/ai-design/terminal/upload", {
-        method: "POST",
-        body: fd,
-      })
-      const data: { filename: string; mention: string } = await res.json()
-      sendToPty(data.mention)
-      toast.success(`Yuklandi va terminalga biriktirildi: ${data.mention}`)
+      for (const file of files) {
+        const fd = new FormData()
+        fd.append("file", file)
+        const res = await apiFetch("/api/ai-design/terminal/upload", {
+          method: "POST",
+          body: fd,
+        })
+        const data: { filename: string; mention: string } = await res.json()
+        sendToPty(data.mention)
+        toast.success(`Yuklandi va terminalga biriktirildi: ${data.mention}`)
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Fayl yuklashda xato")
     } finally {
@@ -355,11 +364,20 @@ export function ClaudeTerminal({
     }
   }
 
+  // Ctrl+V anywhere in the terminal card. Plain text is left for xterm / the input.
+  function handlePasteFiles(e: React.ClipboardEvent) {
+    const files = filesFromClipboard(e.clipboardData)
+    if (files.length === 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    void handleUploadFilesToTerminal(files)
+  }
+
   async function handlePasteClipboardImage() {
     try {
       if (!navigator.clipboard?.read) {
         toast.info(
-          "Brauzeringiz bevosita rasm o'qishni qo'llab-quvvatlamaydi. 'Fayl / Skrinshot biriktirish' tugmasidan foydalaning."
+          "Bu tugma faqat HTTPS saytda ishlaydi. Terminal ustiga bosib, Ctrl+V bosing."
         )
         return
       }
@@ -372,7 +390,7 @@ export function ClaudeTerminal({
           const file = new File([blob], `screenshot_${Date.now()}.${ext}`, {
             type: imgType,
           })
-          await handleUploadFileToTerminal(file)
+          await handleUploadFilesToTerminal([file])
           return
         }
       }
@@ -384,7 +402,7 @@ export function ClaudeTerminal({
       }
     } catch {
       toast.info(
-        "Buferdan o'qish uchun ruxsat bering yoki 'Fayl / Skrinshot' tugmasi orqali tanlang."
+        "Buferdan o'qib bo'lmadi. Terminal ustiga bosib, Ctrl+V bosing."
       )
     }
   }
@@ -498,7 +516,10 @@ export function ClaudeTerminal({
     <div className="grid gap-4 lg:grid-cols-12">
       {/* LEFT / MAIN: Live Interactive Claude Code Terminal */}
       <div className="min-w-0 space-y-3 lg:col-span-8">
-        <Card className="overflow-hidden border-slate-800 bg-[#090d16] text-slate-100">
+        <Card
+          className="overflow-hidden border-slate-800 bg-[#090d16] text-slate-100"
+          onPasteCapture={handlePasteFiles}
+        >
           {/* Terminal Top Control Bar */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/90 px-3 py-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -612,7 +633,7 @@ export function ClaudeTerminal({
                   className="hidden"
                   onChange={(e) => {
                     const f = e.target.files?.[0]
-                    if (f) void handleUploadFileToTerminal(f)
+                    if (f) void handleUploadFilesToTerminal([f])
                     e.target.value = ""
                   }}
                 />
@@ -694,8 +715,8 @@ export function ClaudeTerminal({
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault()
-              const f = e.dataTransfer.files?.[0]
-              if (f) void handleUploadFileToTerminal(f)
+              const files = Array.from(e.dataTransfer.files)
+              if (files.length) void handleUploadFilesToTerminal(files)
             }}
           />
 
