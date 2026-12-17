@@ -140,6 +140,19 @@ interface AiDesignTabProps {
   onSendToProof: (handoff: ProofHandoff) => void
 }
 
+const BUILTIN_SKILL_SLUGS = new Set([
+  "vectorcraft-master",
+  "label-packaging-design",
+  "vector-asset-sourcing",
+  "pdf-vector-rebuilder",
+])
+
+const PDF_VECTORIZE_HINT_RE =
+  /(vektor|vector|rastr|raster|rebuild|asl\s+o['’`]?lcham|krivoy|qayta\s+yig|tozala|k100|cmyk|100%)/i
+
+const REDESIGN_NEW_SIZE_HINT_RE =
+  /(qayta\s+dizayn|redesign|yangi\s+dizayn|o['’`]?lchamini\s+o['’`]?zgartir|boshqa\s+o['’`]?lcham)/i
+
 const DESIGN_PRESETS = [
   {
     label: "Kosmetika etiketkasi (60×40 mm)",
@@ -210,6 +223,7 @@ export function AiDesignTab({
   const [heightMm, setHeightMm] = useState(DESIGN_PRESETS[0].height)
   const [keepOriginalPdfSize, setKeepOriginalPdfSize] = useState(false)
   const [outputBasename, setOutputBasename] = useState(DESIGN_PRESETS[0].basename)
+  const [autoRouteSkills, setAutoRouteSkills] = useState(true)
   const [selectedSkills, setSelectedSkills] = useState<string[]>([])
   const [selectedAssets, setSelectedAssets] = useState<string[]>([])
   const [inputFiles, setInputFiles] = useState<File[]>([])
@@ -309,6 +323,52 @@ export function AiDesignTab({
     activePdfFile && resultPdfFiles.includes(activePdfFile)
       ? activePdfFile
       : (result?.pdf_file ?? resultPdfFiles[0] ?? null)
+  const selectedVcFile = (() => {
+    if (!result) return null
+    if (selectedPdfFile) {
+      const expectedVc = selectedPdfFile.replace(/\.pdf$/i, ".vectorcraft")
+      const matched = result.output_files.find(
+        (f) => f.filename.toLowerCase() === expectedVc.toLowerCase()
+      )
+      if (matched) return matched.filename
+    }
+    return result.vectorcraft_file ?? null
+  })()
+
+  // Live preview of Smart Skill Router selection
+  const allInputNames = [
+    ...inputFiles.map((f) => f.name),
+    ...(sourceFilename ? [sourceFilename] : []),
+  ]
+  const hasPdfInput = allInputNames.some((n) => /\.pdf$/i.test(n))
+  const hasImageInput = allInputNames.some((n) =>
+    /\.(png|jpe?g|webp|bmp|gif|tiff?)$/i.test(n)
+  )
+  const hasExplicitSize =
+    !keepOriginalPdfSize &&
+    Number(widthMm) > 0 &&
+    Number(heightMm) > 0
+  const autoRouteMode: "pdf_vectorize" | "photo_redesign" | "from_scratch" =
+    hasPdfInput &&
+    (!hasExplicitSize ||
+      (PDF_VECTORIZE_HINT_RE.test(prompt) &&
+        !REDESIGN_NEW_SIZE_HINT_RE.test(prompt)))
+      ? "pdf_vectorize"
+      : hasImageInput
+        ? "photo_redesign"
+        : "from_scratch"
+  const autoRoutedSkills = (() => {
+    const preferred =
+      autoRouteMode === "pdf_vectorize"
+        ? ["pdf-vector-rebuilder", "vector-asset-sourcing"]
+        : ["vectorcraft-master", "label-packaging-design", "vector-asset-sourcing"]
+    const avail = skills.map((s) => s.slug)
+    const customs = avail.filter((slug) => !BUILTIN_SKILL_SLUGS.has(slug))
+    return [...preferred.filter((slug) => avail.includes(slug)), ...customs]
+  })()
+  const displayedActiveSkills = autoRouteSkills
+    ? autoRoutedSkills
+    : selectedSkills
 
   // Claude Auth & Login state
   const [oauthTokenInput, setOauthTokenInput] = useState("")
@@ -620,7 +680,10 @@ export function AiDesignTab({
     try {
       const fd = new FormData()
       fd.append("prompt", prompt.trim())
-      fd.append("skill_slugs_json", JSON.stringify(selectedSkills))
+      fd.append("auto_route_skills", autoRouteSkills ? "true" : "false")
+      if (!autoRouteSkills) {
+        fd.append("skill_slugs_json", JSON.stringify(selectedSkills))
+      }
       fd.append("asset_names_json", JSON.stringify(selectedAssets))
       if (!keepOriginalPdfSize) {
         if (widthMm.trim()) fd.append("width_mm", widthMm.trim())
@@ -721,6 +784,15 @@ export function AiDesignTab({
   }
 
   function toggleSkillSelection(slug: string) {
+    if (autoRouteSkills) {
+      setAutoRouteSkills(false)
+      setSelectedSkills(
+        autoRoutedSkills.includes(slug)
+          ? autoRoutedSkills.filter((s) => s !== slug)
+          : [...autoRoutedSkills, slug]
+      )
+      return
+    }
     setSelectedSkills((prev) =>
       prev.includes(slug) ? prev.filter((s) => s !== slug) : [...prev, slug]
     )
@@ -784,6 +856,20 @@ export function AiDesignTab({
             <FolderOpen className="size-3.5" />
             {assets.length} ta Server Asset
           </Badge>
+
+          {typeof status?.fonts_count === "number" && (
+            <Badge variant="outline" className="gap-1">
+              <FileText className="size-3.5" />
+              {status.fonts_count} ta Shrift
+            </Badge>
+          )}
+
+          {status?.vtracer_installed && (
+            <Badge variant="outline" className="gap-1 text-emerald-600 dark:text-emerald-400">
+              <Palette className="size-3.5" />
+              Rangli Trace (vtracer)
+            </Badge>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -1003,20 +1089,41 @@ export function AiDesignTab({
 
                 {/* Skills Selection */}
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <Label className="text-xs">
-                      Qo'llaniladigan Skillar ({selectedSkills.length}/
+                      Qo'llaniladigan Skillar ({displayedActiveSkills.length}/
                       {skills.length})
                     </Label>
-                    <Button
-                      type="button"
-                      variant="link"
-                      size="sm"
-                      className="h-auto p-0 text-xs"
-                      onClick={() => setSubTab("settings")}
-                    >
-                      + Skill boshqaruvi
-                    </Button>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        variant={autoRouteSkills ? "secondary" : "outline"}
+                        size="sm"
+                        className="h-6 gap-1 px-2 text-[11px]"
+                        onClick={() => setAutoRouteSkills((v) => !v)}
+                        title="Kiruvchi fayl va topshiriq turiga qarab faqat kerakli skillarni avtomatik faollashtirish"
+                      >
+                        <Sparkles className="size-3" />
+                        {autoRouteSkills
+                          ? `Avto (${
+                              autoRouteMode === "pdf_vectorize"
+                                ? "PDF→Vektor"
+                                : autoRouteMode === "photo_redesign"
+                                  ? "Foto→Vektor"
+                                  : "Noldan Dizayn"
+                            })`
+                          : "Qo'lda tanlash"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="link"
+                        size="sm"
+                        className="h-auto p-0 text-xs"
+                        onClick={() => setSubTab("settings")}
+                      >
+                        + Skill boshqaruvi
+                      </Button>
+                    </div>
                   </div>
                   <div className="flex flex-wrap gap-1.5 rounded-lg border bg-muted/20 p-2.5">
                     {skills.length === 0 ? (
@@ -1025,12 +1132,12 @@ export function AiDesignTab({
                       </span>
                     ) : (
                       skills.map((sk) => {
-                        const active = selectedSkills.includes(sk.slug)
+                        const active = displayedActiveSkills.includes(sk.slug)
                         return (
                           <Badge
                             key={sk.slug}
                             variant={active ? "default" : "outline"}
-                            className="cursor-pointer select-none"
+                            className={`cursor-pointer select-none ${!active ? "opacity-55" : ""}`}
                             onClick={() => toggleSkillSelection(sk.slug)}
                             title={sk.description}
                           >
@@ -1312,11 +1419,17 @@ export function AiDesignTab({
                           <CardDescription>
                             Job: <code>{result.job_id}</code> • Vaqt:{" "}
                             {result.duration_sec} s
+                            {result.routing?.mode && (
+                              <>
+                                {" "}
+                                • Rejim: <code>{result.routing.mode}</code>
+                              </>
+                            )}
                           </CardDescription>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
-                          {result.vectorcraft_file && (
+                          {selectedVcFile && (
                             <Button
                               size="sm"
                               className="gap-1.5"
@@ -1325,14 +1438,14 @@ export function AiDesignTab({
                                 <a
                                   href={jobFileUrl(
                                     result.job_id,
-                                    result.vectorcraft_file
+                                    selectedVcFile
                                   )}
-                                  download={result.vectorcraft_file}
+                                  download={selectedVcFile}
                                 />
                               }
                             >
                               <Download className="size-3.5" />
-                              {result.vectorcraft_file} (.vectorcraft)
+                              {selectedVcFile} (.vectorcraft)
                             </Button>
                           )}
 
@@ -1408,17 +1521,17 @@ export function AiDesignTab({
 
                       {/* Action buttons: Open in VectorCraft Web, Save to Assets, Send to Montaj */}
                       <div className="flex flex-wrap items-center gap-2">
-                        {result.vectorcraft_file && (
+                        {selectedVcFile && (
                           <Button
                             size="sm"
                             variant="outline"
                             className="gap-1.5 border-primary/40 text-primary"
                             onClick={() =>
                               onOpenInVectorCraft({
-                                filename: result.vectorcraft_file!,
+                                filename: selectedVcFile,
                                 downloadUrl: jobFileUrl(
                                   result.job_id,
-                                  result.vectorcraft_file!
+                                  selectedVcFile
                                 ),
                                 sourceLabel: `AI Dizayn (${result.job_id})`,
                               })
@@ -1429,14 +1542,14 @@ export function AiDesignTab({
                           </Button>
                         )}
 
-                        {result.vectorcraft_file && (
+                        {selectedVcFile && (
                           <Button
                             size="sm"
                             variant="outline"
                             className="gap-1.5"
                             onClick={() => {
                               setSourceJobId(result.job_id)
-                              setSourceFilename(result.vectorcraft_file!)
+                              setSourceFilename(selectedVcFile)
                               toast.info(
                                 "Endi qo'shimcha o'zgartirish topshirig'ini yozib 'Generatsiya qilish' tugmasini bosing."
                               )
@@ -1447,7 +1560,7 @@ export function AiDesignTab({
                           </Button>
                         )}
 
-                        {result.vectorcraft_file && (
+                        {selectedVcFile && (
                           <Button
                             size="sm"
                             variant="outline"
@@ -1455,7 +1568,7 @@ export function AiDesignTab({
                             onClick={() =>
                               void handleSaveJobOutputToAssets(
                                 result.job_id,
-                                result.vectorcraft_file!
+                                selectedVcFile
                               )
                             }
                           >

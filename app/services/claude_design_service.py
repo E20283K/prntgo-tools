@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import glob
 import json
 import logging
 import os
@@ -27,6 +28,7 @@ from app.config import (
     CLAUDE_SKILLS_DIR,
     CLAUDE_UPLOADS_DIR,
     CLAUDE_WORKSPACE_DIR,
+    FONTS_DIR,
     TOOLS_BIN_DIR,
     TOOLS_DIR,
     TOOLS_NODE_BIN_DIR,
@@ -40,6 +42,25 @@ logger = logging.getLogger("printhub.claude_design")
 PT_PER_MM = 72.0 / 25.4
 ANSI_ESCAPE_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
 URL_RE = re.compile(r"https://[^\s\"'<>]+")
+PRINT_FONTS_PACK_DIR = FONTS_DIR / "print_pack"
+CLAUDE_FONTS_CATALOG_PATH = CLAUDE_WORKSPACE_DIR / "fonts_catalog.json"
+FONT_EXTENSIONS = {".ttf", ".otf", ".ttc", ".woff2"}
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
+VECTOR_EXTENSIONS = {".vectorcraft", ".svg", ".ai", ".eps"}
+BUILTIN_SKILL_SLUGS = {
+    "vectorcraft-master",
+    "label-packaging-design",
+    "vector-asset-sourcing",
+    "pdf-vector-rebuilder",
+}
+_PDF_VECTORIZE_HINT_RE = re.compile(
+    r"(vektor|vector|rastr|raster|rebuild|asl\s+o['’`]?lcham|krivoy|qayta\s+yig|tozala|k100|cmyk|100%)",
+    re.IGNORECASE,
+)
+_REDESIGN_NEW_SIZE_HINT_RE = re.compile(
+    r"(qayta\s+dizayn|redesign|yangi\s+dizayn|o['’`]?lchamini\s+o['’`]?zgartir|boshqa\s+o['’`]?lcham)",
+    re.IGNORECASE,
+)
 
 DEFAULT_MCP_CONFIG: Dict[str, Any] = {
     "mcpServers": {
@@ -53,32 +74,35 @@ DEFAULT_MCP_CONFIG: Dict[str, Any] = {
 DEFAULT_CLAUDE_MD = """# PrintGoo AI Design Studio (Claude Code + VectorCraft MCP)
 
 Siz **PrintGoo (PrintHub)** poligrafiya va etiketka platformasining bosh dizayner-agentisiz.
-Sizning asosiy vazifangiz — foydalanuvchi so'roviga asosan `.claude/skills/` ichidagi maxsus skillar, `assets/` papkasidagi doimiy fayllar hamda **VectorCraft MCP (`mcp__vectorcraft__*`)** vositalaridan foydalanib professional vektorli dizaynlar yaratishdir.
+Sizning asosiy vazifangiz — foydalanuvchi so'roviga asosan `.claude/skills/` ichidagi maxsus skillar, `assets/` papkasidagi doimiy fayllar, `fonts_catalog.json` dagi poligrafiya shriftlari hamda **VectorCraft MCP (`mcp__vectorcraft__*`)** vositalaridan foydalanib bosmaga tayyor CMYK vektorli dizaynlar yaratishdir.
 
 ## Ishchi muhit tuzilishi
-- `.claude/skills/` — Maxsus dizayn skillari (`SKILL.md` va yordamchi fayllar/shablonlar). Vazifani bajarishdan oldin tegishli skill qoidalarini o'qing.
-- `assets/` — Serverda doimiy saqlanadigan fayllar (logotiplar, shablonlar, `.vectorcraft`, `.svg`, `.pdf`, shriftlar).
+- `.claude/skills/` — Maxsus dizayn skillari (`SKILL.md` va yordamchi skriptlar/shablonlar). Vazifani bajarishdan oldin tegishli skill qoidalarini o'qing.
+- `fonts_catalog.json` — Serverda o'rnatilgan barcha poligrafiya shriftlari (Lotin, Rus va O'zbek Kirill `Ў Қ Ғ Ҳ` qamrovi bilan) va tavsiya etilgan shrift juftliklari.
+- `assets/` — Serverda doimiy saqlanadigan fayllar (logotiplar, shablonlar, `.vectorcraft`, `.svg`, `.pdf`, yuklangan maxsus `.ttf/.otf` shriftlar).
 - `uploads/` — Foydalanuvchi terminalga biriktirgan fayllar va skrinshotlar (`@uploads/...`).
 - `outputs/` — Interaktiv terminalda yaratilgan tayyor dizaynlar saqlanadigan papka (`outputs/<nomi>.vectorcraft` va `outputs/<nomi>.pdf`).
 - `.mcp.json` — `vectorcraft` MCP serveri (`vectorcraft-cli mcp --headless`).
 
-## Majburiy Natija Qoidasi
-Har bir dizayn buyurtmasi yakunida natijani `outputs/` papkasiga saqlashingiz SHART:
-1. **Noldan yaratilgan dizaynlar (VectorCraft MCP):** Ikkala formatda saqlang:
-   - **`.vectorcraft`** — VectorCraft'ning standart tahrirlanadigan fayli (`save_file` yoki `export` tool orqali `format: "vectorcraft"`).
-   - **`.pdf`** — Bosmaga tayyor vektorli PDF fayl (`export` tool orqali `format: "pdf"` yoki `vectorcraft-cli run --in <file>.vectorcraft --export <file>.pdf`).
+## Majburiy Natija va Vizual QA Qoidasi
+Har bir dizayn buyurtmasi yakunida natijani `outputs/` (yoki belgilangan job chiqish papkasi) ga saqlashingiz SHART:
+1. **Noldan yoki fotodan yaratilgan dizaynlar (VectorCraft MCP):**
+   - Hujjatni DOIM **CMYK** (`colorMode: "cmyk"`, `rasterEffectsPpi: 300`) rejimida yarating, qora matn/belgilar uchun sof **K100** (`{"c": 0, "m": 0, "y": 0, "k": 100}`) ishlating.
+   - Murakkab ikonka, care-belgi, EAC/CE/recycling marklari va ornamentlarni qo'lda chizmasdan `vector-asset-sourcing` skilli orqali haqiqiy SVG olib `file.place` + `set_paint` (CMYK) qiling.
+   - Ikkala formatda saqlang: **`.vectorcraft`** (tahrirlanadigan live text) va **`.pdf`** (bosma vektor).
+   - **MAJBURIY VIZUAL QAYTA TEKSHIRUV:** Birinchi eksportdan so'ng `.claude/skills/vectorcraft-master/scripts/render_audit.py` skriptini yurgizing, hosil bo'lgan `page_001_clean.png` va `page_001_qa_grid.png` rasmlarini **`Read` tool bilan ko'zdan kechiring**; matn to'qnashuvi, safe-margin buzilishi, kesilib qolish, kirill glif xatosi yoki kompozitsiya kamchiligi bo'lsa — tuzatib qayta eksport qiling!
 2. **Aralash (vektor+rastr) yoki ko'p sahifali PDF fayllarni 100% vektorga o'tkazish (`pdf-vector-rebuilder` skilli):**
-   - `PyMuPDF` + `pdf-vector-rebuilder` skriptlari orqali asl sahifa o'lchami va sahifalar sonini buzmasdan to'g'ridan-to'g'ri 100% CMYK vektor **`.pdf`** faylni `outputs/<nomi>.pdf` (yoki belgilangan `target_pdf_path`) ga yozishingiz mumkin. Backend preview va `.vectorcraft` nusxasini avtomatik tayyorlaydi.
+   - `inspect_pdf.py` -> in-place PyMuPDF CMYK K100 vektor almashtirish (`svg_k100.py`, `ean13_k100.py`, `trace_raster.py --mode auto`) -> `verify_pdf.py` + `Read` vizual solishtirish ketma-ketligini bajaring.
 
 ## O'lcham va Birliklar
 - VectorCraft koordinatalari **points (pt)** da ishlaydi (`1 mm = 2.83464567 pt`, `72 pt = 25.4 mm`).
-- `run_command` orqali `addon.units.convert` (`{"value": "60mm"}`) chaqirib yoki `mm * 72 / 25.4` formulasi bilan aniq pt qiymatini hisoblang.
+- `file.new` da `"width": "60 mm", "height": "40 mm", "units": "Millimeters", "colorMode": "cmyk"` yoki aniq `mm * 72 / 25.4` pt qiymatini ishlating.
 
 ## Skillar va Fayllarni Boshqarish Huquqi
 - Siz `.claude/skills/<skill-nomi>/SKILL.md` ichidagi barcha skillarni o'qish, tahrirlash (`Edit`/`Write`) va foydalanuvchi so'raganda yangi skilllar yaratish hamda `assets/` papkasiga qayta ishlatiladigan shablon/fayllarni saqlash bo'yicha to'liq huquqqa egasiz.
 """
 
-WORKSPACE_SEED_VERSION = "3"
+WORKSPACE_SEED_VERSION = "4"
 
 DEFAULT_CLAUDE_SETTINGS: Dict[str, Any] = {
     "permissions": {
@@ -101,48 +125,15 @@ DEFAULT_CLAUDE_SETTINGS: Dict[str, Any] = {
 
 DEFAULT_SKILL_VECTORCRAFT = """---
 name: vectorcraft-master
-description: VectorCraft MCP serveri orqali professional vektorli dizayn, shakl, tipografika, rang va eksport amallarini bajarish bo'yicha to'liq qo'llanma.
+description: VectorCraft MCP serveri orqali CMYK poligrafiya standartlarida professional vektorli dizayn yaratish, SVG asset joylashtirish, shrift tanlash, eksport qilish va majburiy vizual qayta tekshiruv o'tkazish bo'yicha to'liq qo'llanma.
 ---
 
-# VectorCraft MCP Master Skill
+# VectorCraft MCP Master Skill (CMYK + Visual Self-Critique)
 
-Ushbu skill VectorCraft MCP (`mcp__vectorcraft__*`) tool'lari orqali noldan murakkab vektorli dizaynlar yaratish va tahrirlash qoidalarini belgilaydi.
-
-## 1. Hujjat yaratish va Artboard o'lchami
-- Yangi hujjat ochish: `run_command` -> `{"command": "file.new", "params": {"width": <width_pt>, "height": <height_pt>, "title": "<name>"}}`
-  - Millimetrni pointga o'tkazish: `pt = mm * 72.0 / 25.4` (masalan: `60 mm = 170.0787 pt`, `40 mm = 113.3858 pt`, `100 mm = 283.4646 pt`).
-- Mavjud `.vectorcraft`, `.svg`, `.pdf`, `.ai` yoki `.cdr` faylni ochish:
-  `open_file` -> `{"path": "/to'liq/yo'l/fayl.vectorcraft"}`
-
-## 2. Shakllar va Konturlar chizish
-- **`draw_shape`**:
-  - To'rtburchak: `{"shape": "rectangle", "x": 0, "y": 0, "width": 170.08, "height": 113.39, "radius": 6, "fill": "#1e293b", "stroke": "none", "name": "Background"}`
-  - Aylana/Ellips: `{"shape": "ellipse", "x": 20, "y": 20, "width": 50, "height": 50, "fill": "#38bdf8", "stroke": "none"}`
-  - Ko'pburchak: `{"shape": "polygon", "cx": 85, "cy": 56, "radius": 35, "sides": 6, "fill": "#f59e0b"}`
-  - Yulduz: `{"shape": "star", "cx": 85, "cy": 56, "radius1": 30, "radius2": 15, "points": 5, "fill": "#eab308"}`
-  - Chiziq: `{"shape": "line", "x1": 10, "y1": 50, "x2": 160, "y2": 50, "stroke": "#94a3b8", "strokeWidth": 1.5}`
-- **`draw_path`**:
-  - SVG path (`d`) yoki nuqtalar (`points`) orqali murakkab Bézier egri chiziqlari:
-    `{"d": "M 10 10 C 40 0, 60 20, 90 10 L 90 50 Z", "fill": "#e11d48", "stroke": "none", "name": "Wave"}`
-
-## 3. Matn va Tipografika (`add_text`)
-- Nuqtaviy matn:
-  `{"text": "PREMIUM PRODUCT", "x": 85, "y": 35, "size": 14, "font": "Liberation Sans", "color": "#ffffff", "justify": "center"}`
-- Hududiy (Area) matn:
-  `{"text": "Tarkibi va qo'shimcha ma'lumotlar...", "x": 12, "y": 65, "width": 146, "height": 36, "size": 7, "color": "#cbd5e1", "justify": "left"}`
-
-## 4. Ranglar, Gradientlar va Effektlar
-- `fill` va `stroke` qiymatlari:
-  - Hex: `"#rrggbb"` (alfa kanalsiz 6 xonali hex) yoki `"none"`
-  - CMYK (poligrafiya uchun): `{"c": 0, "m": 85, "y": 95, "k": 0}`
-- `command_batch` orqali bir nechta chizish qadamlarini bitta chaqiruvda tez bajarish mumkin.
-
-## 5. Tekshirish va Saqlash (MAJBURIY)
-1. Hujjat daraxtini tekshirish: `inspect_document` (`{}`)
-2. Standart `.vectorcraft` formatida saqlash:
-   `save_file` -> `{"path": "<outputs_dir>/<name>.vectorcraft", "preview": true}`
-3. Bosma `.pdf` formatida eksport qilish:
-   `export` -> `{"path": "<outputs_dir>/<name>.pdf", "format": "pdf"}`
+1. Yangi hujjatni DOIM CMYK bilan oching: `file.new` -> `{"width": "<W> mm", "height": "<H> mm", "units": "Millimeters", "colorMode": "cmyk", "rasterEffectsPpi": 300, "title": "<name>"}`.
+2. Murakkab ikonka, care-belgi, EAC/CE/recycling marklari va ornamentlarni qo'lda chizmasdan `vector-asset-sourcing` skilli orqali olib `file.place` + `set_paint` (CMYK, qora uchun K100 `{"c": 0, "m": 0, "y": 0, "k": 100}`) qiling.
+3. Shriftlarni `fonts_catalog.json` dan tanlang; `.vectorcraft` ichida matnni live text (`add_text`) holida saqlang.
+4. Saqlash va eksportdan so'ng `.claude/skills/vectorcraft-master/scripts/render_audit.py` ni yurgizing va `page_001_clean.png` + `page_001_qa_grid.png` ni `Read` bilan ko'rib kamchiliklarni tuzatib qayta eksport qiling.
 """
 
 DEFAULT_SKILL_PRINT_LABEL = """---
@@ -152,22 +143,324 @@ description: Poligrafiya etiketkalari, stikerlar, birkalar (hang-tag) va qadoqla
 
 # Poligrafiya Etiketka va Qadoqlash Dizayni
 
-Etiketka, birka (hang-tag) yoki qadoq dizaynini yaratishda quyidagi poligrafiya qoidalariga amal qiling:
-
-## 1. Kompozitsiya va Xavfsiz Hudud (Safe Zone)
-- Kesish chizig'idan (Artboard chetidan) kamida **2.5 mm – 3 mm (`~7-8.5 pt`)** ichkarida matn va logotiplarni joylashtiring (`Safe Margin`).
-- Orqa fon (background) artboardni to'liq qoplashi kerak.
-- Agar pichoq konturi (dieline / cut contour) so'ralsa, uni alohida `Dieline` nomli obyekt sifatida `fill: "none"`, `stroke: "#ec008c"`, `strokeWidth: 0.75` bilan chizing.
-
-## 2. Vizual Ierarxiya va Shriftlar
-- **Brend / Sarlavha:** Eng yuqori kontrastli va markaziy o'rinda (12 pt – 28 pt, o'lchamga qarab).
-- **Sub-sarlavha / Mahsulot turi:** Dekorativ chiziq, badge yoki plashka ichida (7 pt – 11 pt).
-- **Texnik ma'lumotlar (vazn, artikul, tarkib, shtrix-kod hududi):** Pastki qismda tartibli blok ko'rinishida (5.5 pt – 8 pt).
-- Serverda mavjud kafolatlangan shriftlar: `Liberation Sans`, `Liberation Serif`, `Liberation Mono`, `DejaVu Sans`, shuningdek `assets/` yoki `/app/data/fonts/` ichidagi maxsus shriftlar.
-
-## 3. Dekorativ Vektor Elementlar
-- Oddiy bo'sh to'rtburchak bilan cheklanmang: ramkalar, burchak ornamentlari, badge/yorliq shakllari (`star`, `polygon`, `draw_path`), kontrastli fon qatlamlari va chiziqli separatorlardan foydalaning.
+1. Safe Margin: kesish chizig'idan kamida 2.5-3 mm (hang-tag 3-4 mm) ichkarida matn va logotiplarni joylashtiring.
+2. Dieline: alohida `Dieline` qatlamida `fill: "none"`, CMYK Magenta `{"c": 0, "m": 100, "y": 0, "k": 0}`, `strokeWidth: 0.75` bilan chizing.
+3. Shriftlarni `fonts_catalog.json` dan tanlang (maksimal 2 ta shrift oilasi, 2-3 ta CMYK rang, kamida 20-30% whitespace).
+4. Yakunda `render_audit.py` + `Read` bilan vizual tekshiring.
 """
+
+# Curated OFL print font families downloaded once via Google Fonts CSS2 into persistent /app/data/fonts/print_pack
+_PRINT_FONT_PACK_SPECS: List[Tuple[str, str]] = [
+    ("Montserrat", "Montserrat:wght@400;600;700"),
+    ("CormorantGaramond", "Cormorant+Garamond:wght@400;600;700"),
+    ("Oswald", "Oswald:wght@400;600;700"),
+    ("Caveat", "Caveat:wght@400;700"),
+    ("PlayfairDisplay", "Playfair+Display:ital,wght@0,400;0,700;1,400"),
+]
+
+_SYSTEM_PRINT_FAMILY_PREFIXES = (
+    "pt sans",
+    "pt serif",
+    "pt mono",
+    "roboto",
+    "open sans",
+    "eb garamond",
+    "inter",
+    "lobster",
+    "lato",
+    "montserrat",
+    "cormorant",
+    "playfair",
+    "oswald",
+    "caveat",
+    "liberation",
+    "dejavu",
+    "arial",
+    "ocr-b",
+)
+
+_FONT_CATALOG_CACHE: Optional[Dict[str, Any]] = None
+
+
+def _inspect_font_file(font_path: Path, source: str) -> Optional[Dict[str, Any]]:
+    try:
+        f = fitz.Font(fontfile=str(font_path))
+        name = (f.name or font_path.stem).strip()
+        if not name:
+            return None
+        ru_ok = all(f.has_glyph(ord(ch)) > 0 for ch in "БДЖЯя")
+        uz_ok = ru_ok and all(f.has_glyph(ord(ch)) > 0 for ch in "ЎҚҒҲўқғҳ")
+        return {
+            "name": name,
+            "file": font_path.name,
+            "path": str(font_path.resolve()),
+            "source": source,
+            "ru_cyrillic": ru_ok,
+            "uz_cyrillic": uz_ok,
+        }
+    except Exception:
+        return None
+
+
+def discover_available_fonts() -> List[Dict[str, Any]]:
+    """Scan bundled, print_pack, custom uploaded assets, and curated system print fonts."""
+    found: Dict[str, Dict[str, Any]] = {}
+
+    def _scan_dir(root: Path, source: str, filter_prefix: bool = False) -> None:
+        if not root.is_dir():
+            return
+        for p in sorted(root.rglob("*")):
+            if not p.is_file() or p.suffix.lower() not in (".ttf", ".otf"):
+                continue
+            if filter_prefix:
+                low_stem = p.stem.lower().replace("_", " ").replace("-", " ")
+                if not any(low_stem.startswith(pref) or pref.replace(" ", "") in low_stem.replace(" ", "") for pref in _SYSTEM_PRINT_FAMILY_PREFIXES):
+                    continue
+            info = _inspect_font_file(p, source)
+            if info and info["name"] not in found:
+                found[info["name"]] = info
+
+    # Priority order: user custom assets -> print_pack -> bundled data/fonts -> Linux system print fonts
+    _scan_dir(CLAUDE_ASSETS_DIR, "custom_asset", filter_prefix=False)
+    _scan_dir(PRINT_FONTS_PACK_DIR, "print_pack", filter_prefix=False)
+    _scan_dir(FONTS_DIR, "bundled", filter_prefix=False)
+    if os.name == "posix":
+        _scan_dir(Path("/usr/share/fonts/truetype"), "system", filter_prefix=True)
+        _scan_dir(Path("/usr/share/fonts/opentype"), "system", filter_prefix=True)
+
+    return sorted(found.values(), key=lambda x: (0 if x["source"] == "custom_asset" else 1, x["name"].lower()))
+
+
+def write_fonts_catalog() -> Dict[str, Any]:
+    """Rebuild and persist `fonts_catalog.json` inside CLAUDE_WORKSPACE_DIR."""
+    global _FONT_CATALOG_CACHE
+    fonts = discover_available_fonts()
+    families: Dict[str, Dict[str, Any]] = {}
+    for item in fonts:
+        # Derive clean base family name (strip style suffixes like Regular/Bold/Italic)
+        fam = re.sub(
+            r"[\s_-]+(Regular|Bold|Italic|BoldItalic|Bold Italic|Medium|SemiBold|Light|Thin|Black|ExtraBold|Condensed|Narrow)$",
+            "",
+            item["name"],
+            flags=re.IGNORECASE,
+        ).strip() or item["name"]
+        entry = families.setdefault(
+            fam,
+            {
+                "family": fam,
+                "styles": [],
+                "ru_cyrillic": False,
+                "uz_cyrillic": False,
+                "sources": [],
+            },
+        )
+        if item["name"] not in entry["styles"]:
+            entry["styles"].append(item["name"])
+        entry["ru_cyrillic"] = entry["ru_cyrillic"] or bool(item["ru_cyrillic"])
+        entry["uz_cyrillic"] = entry["uz_cyrillic"] or bool(item["uz_cyrillic"])
+        if item["source"] not in entry["sources"]:
+            entry["sources"].append(item["source"])
+
+    catalog: Dict[str, Any] = {
+        "updated_at": round(time.time(), 1),
+        "total_font_files": len(fonts),
+        "families": sorted(families.values(), key=lambda x: x["family"].lower()),
+        "recommended_pairings": {
+            "luxury_cosmetic": {
+                "heading": ["Cormorant Garamond", "EB Garamond", "PT Serif"],
+                "body": ["Montserrat", "Inter", "PT Sans"],
+                "note": "Cormorant Garamond va PT Serif O'zbek kirill (Ў Қ Ғ Ҳ) ni 100% qo'llaydi.",
+            },
+            "fashion_hangtag": {
+                "heading": ["Montserrat", "Oswald", "Cormorant Garamond"],
+                "body": ["Inter", "Roboto", "PT Sans"],
+            },
+            "food_craft_organic": {
+                "heading": ["Lobster", "Caveat", "PT Serif"],
+                "body": ["Montserrat", "Open Sans", "PT Sans"],
+            },
+            "satin_care_label": {
+                "heading": ["PT Sans", "Roboto", "Arial"],
+                "body": ["PT Sans", "Arial", "Liberation Sans"],
+                "barcode": ["OCR-B 10 BT"],
+            },
+            "promo_badge": {
+                "heading": ["Oswald", "Montserrat", "Roboto"],
+                "body": ["Montserrat", "Inter", "PT Sans"],
+            },
+        },
+        "fonts": fonts,
+    }
+    try:
+        CLAUDE_WORKSPACE_DIR.mkdir(parents=True, exist_ok=True)
+        CLAUDE_FONTS_CATALOG_PATH.write_text(
+            json.dumps(catalog, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+    except Exception:
+        pass
+    _FONT_CATALOG_CACHE = catalog
+    return catalog
+
+
+def get_fonts_catalog(force_refresh: bool = False) -> Dict[str, Any]:
+    global _FONT_CATALOG_CACHE
+    if _FONT_CATALOG_CACHE is not None and not force_refresh:
+        return _FONT_CATALOG_CACHE
+    if not force_refresh and CLAUDE_FONTS_CATALOG_PATH.is_file():
+        try:
+            data = json.loads(CLAUDE_FONTS_CATALOG_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("families"), list):
+                _FONT_CATALOG_CACHE = data
+                return data
+        except Exception:
+            pass
+    return write_fonts_catalog()
+
+
+def refresh_font_cache() -> Dict[str, Any]:
+    """Refresh system fontconfig cache (Linux) and regenerate fonts_catalog.json."""
+    if os.name == "posix":
+        fc_bin = shutil.which("fc-cache")
+        if fc_bin:
+            try:
+                subprocess.run([fc_bin, "-f"], capture_output=True, timeout=30, check=False)
+            except Exception:
+                pass
+    return write_fonts_catalog()
+
+
+def _install_print_font_pack() -> int:
+    """Download curated static OFL Google Fonts TTFs into persistent `/app/data/fonts/print_pack/`."""
+    import urllib.request
+
+    PRINT_FONTS_PACK_DIR.mkdir(parents=True, exist_ok=True)
+    downloaded = 0
+    for prefix, css_family in _PRINT_FONT_PACK_SPECS:
+        existing = list(PRINT_FONTS_PACK_DIR.glob(f"{prefix}*.ttf"))
+        if existing:
+            continue
+        try:
+            url = f"https://fonts.googleapis.com/css2?family={css_family}"
+            req = urllib.request.Request(url, headers={"User-Agent": "curl/7.81.0"})
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                css = resp.read().decode("utf-8", errors="replace")
+            ttf_urls = re.findall(r"https://[^\s\)]+\.ttf", css)
+            for idx, ttf_url in enumerate(ttf_urls, start=1):
+                ttf_req = urllib.request.Request(ttf_url, headers={"User-Agent": "PrintGoo-PrintHub/1.0"})
+                with urllib.request.urlopen(ttf_req, timeout=20) as t_resp:
+                    raw = t_resp.read()
+                if len(raw) > 5000:
+                    dest = PRINT_FONTS_PACK_DIR / f"{prefix}_{idx}.ttf"
+                    dest.write_bytes(raw)
+                    downloaded += 1
+        except Exception as exc:
+            logger.warning("Print font yuklashda xato (%s): %s", prefix, exc)
+            continue
+
+    if downloaded > 0:
+        refresh_font_cache()
+    return downloaded
+
+
+def get_prompt_fonts_summary() -> str:
+    """Compact bullet summary of installed print font families for Claude design prompts."""
+    cat = get_fonts_catalog()
+    families = cat.get("families") or []
+    if not families:
+        return "Liberation Sans, Liberation Serif, DejaVu Sans, Arial"
+
+    custom_fams = [f["family"] for f in families if "custom_asset" in (f.get("sources") or [])]
+    uz_fams = [f["family"] for f in families if f.get("uz_cyrillic") and f["family"] not in custom_fams]
+    other_fams = [f["family"] for f in families if not f.get("uz_cyrillic") and f["family"] not in custom_fams]
+
+    lines: List[str] = []
+    if custom_fams:
+        lines.append(f"- Mijoz yuklagan maxsus shriftlar (`assets/`): {', '.join(custom_fams[:10])}")
+    if uz_fams:
+        lines.append(f"- O'zbek + Rus Kirill (`Ў Қ Ғ Ҳ`) va Lotin to'liq qo'llovchi shriftlar: {', '.join(uz_fams[:16])}")
+    if other_fams:
+        lines.append(f"- Qo'shimcha Lotin/Display shriftlar: {', '.join(other_fams[:10])}")
+    lines.append(f"- To'liq katalog va juftliklar: `{CLAUDE_FONTS_CATALOG_PATH.resolve()}`")
+    return "\n".join(lines)
+
+
+def route_skills_for_job(
+    prompt: str,
+    input_filenames: List[str],
+    width_mm: Optional[float] = None,
+    height_mm: Optional[float] = None,
+    available_skills: Optional[List[str]] = None,
+    requested_skills: Optional[List[str]] = None,
+    auto_route: bool = True,
+) -> Dict[str, Any]:
+    """
+    Deterministic Smart Skill Router:
+    Prevents conflicting or irrelevant skills from being forced into Claude's context.
+    - `pdf_vectorize`: PDF input without explicit new-size redesign -> `pdf-vector-rebuilder` + `vector-asset-sourcing`
+    - `photo_redesign`: raster photo/screenshot input -> `vectorcraft-master` + `vector-asset-sourcing` + `label-packaging-design`
+    - `vector_edit`: `.vectorcraft`/`.svg`/`.ai` input -> `vectorcraft-master` + `label-packaging-design` + `vector-asset-sourcing`
+    - `from_scratch`: text brief -> `vectorcraft-master` + `label-packaging-design` + `vector-asset-sourcing`
+    User-created custom skills (outside `BUILTIN_SKILL_SLUGS`) are always preserved.
+    """
+    avail = list(available_skills) if available_skills is not None else [s["slug"] for s in list_skills()]
+    avail_set = set(avail)
+    req = [Path(s).name for s in (requested_skills or []) if Path(s).name in avail_set]
+
+    exts = [Path(fn).suffix.lower() for fn in input_filenames if fn]
+    has_pdf = any(e == ".pdf" for e in exts)
+    has_image = any(e in IMAGE_EXTENSIONS for e in exts)
+    has_vector = any(e in VECTOR_EXTENSIONS for e in exts)
+    has_explicit_size = bool(width_mm and height_mm and width_mm > 0 and height_mm > 0)
+
+    if has_pdf and (
+        not has_explicit_size
+        or (bool(_PDF_VECTORIZE_HINT_RE.search(prompt)) and not bool(_REDESIGN_NEW_SIZE_HINT_RE.search(prompt)))
+    ):
+        mode = "pdf_vectorize"
+        preferred_builtins = ["pdf-vector-rebuilder", "vector-asset-sourcing"]
+        reason = "PDF kiruvchi fayl asl o'lchamida 100% CMYK vektorga o'tkaziladi (pdf-vector-rebuilder)."
+    elif has_image:
+        mode = "photo_redesign"
+        preferred_builtins = ["vectorcraft-master", "vector-asset-sourcing", "label-packaging-design"]
+        reason = "Rasm/foto namunasidan VectorCraft MCP + haqiqiy SVG assetlar bilan vektor dizayn yaratiladi."
+    elif has_vector:
+        mode = "vector_edit"
+        preferred_builtins = ["vectorcraft-master", "label-packaging-design", "vector-asset-sourcing"]
+        reason = "Mavjud vektor fayl VectorCraft MCP orqali tahrirlanadi."
+    else:
+        mode = "from_scratch"
+        preferred_builtins = ["vectorcraft-master", "label-packaging-design", "vector-asset-sourcing"]
+        reason = "Noldan CMYK vektor dizayn VectorCraft MCP + poligrafiya qoidalari bilan yaratiladi."
+
+    if not auto_route and requested_skills is not None:
+        selected = req
+        skipped = [s for s in avail if s not in selected]
+        return {
+            "mode": mode,
+            "skills": selected,
+            "skipped_skills": skipped,
+            "reason": "Qo'lda tanlangan skillar ishlatildi.",
+            "auto_routed": False,
+        }
+
+    # Preserve any custom user-created skills (from requested_skills if provided, else all available custom skills)
+    custom_pool = req if requested_skills is not None else avail
+    custom_skills = [s for s in custom_pool if s not in BUILTIN_SKILL_SLUGS and s in avail_set]
+
+    selected = [s for s in preferred_builtins if s in avail_set]
+    for cs in custom_skills:
+        if cs not in selected:
+            selected.append(cs)
+
+    skipped = [s for s in avail if s not in selected]
+    return {
+        "mode": mode,
+        "skills": selected,
+        "skipped_skills": skipped,
+        "reason": reason,
+        "auto_routed": True,
+    }
 
 
 def _slugify(value: str) -> str:
@@ -232,7 +525,7 @@ def ensure_claude_workspace() -> None:
         CLAUDE_MD_PATH.write_text(DEFAULT_CLAUDE_MD.strip() + "\n", encoding="utf-8")
     elif needs_upgrade:
         existing_md = CLAUDE_MD_PATH.read_text(encoding="utf-8", errors="ignore")
-        if "pdf-vector-rebuilder" not in existing_md:
+        if "render_audit.py" not in existing_md:
             CLAUDE_MD_PATH.write_text(DEFAULT_CLAUDE_MD.strip() + "\n", encoding="utf-8")
 
     # Seed or merge .claude/settings.json for automatic permissions on skills, files, and VectorCraft MCP
@@ -240,7 +533,19 @@ def ensure_claude_workspace() -> None:
         settings_dir.mkdir(parents=True, exist_ok=True)
         _merge_claude_settings(settings_dir / "settings.json")
 
-    # Seed built-in text skills individually if missing
+    # Seed bundled directory skills from data_seed/default_skills or data/default_skills
+    # (vectorcraft-master + render_audit.py, label-packaging-design, vector-asset-sourcing, pdf-vector-rebuilder)
+    for seed_root in (BASE_DIR / "data_seed" / "default_skills", BASE_DIR / "data" / "default_skills"):
+        if not seed_root.is_dir():
+            continue
+        for src_skill_dir in sorted(seed_root.iterdir()):
+            if not src_skill_dir.is_dir():
+                continue
+            dest_skill_dir = CLAUDE_SKILLS_DIR / src_skill_dir.name
+            if not (dest_skill_dir / "SKILL.md").is_file() or needs_upgrade:
+                shutil.copytree(src_skill_dir, dest_skill_dir, dirs_exist_ok=True)
+
+    # Fallback if bundled directories were missing for any reason
     vc_dir = CLAUDE_SKILLS_DIR / "vectorcraft-master"
     if not (vc_dir / "SKILL.md").is_file():
         vc_dir.mkdir(parents=True, exist_ok=True)
@@ -251,17 +556,11 @@ def ensure_claude_workspace() -> None:
         lbl_dir.mkdir(parents=True, exist_ok=True)
         (lbl_dir / "SKILL.md").write_text(DEFAULT_SKILL_PRINT_LABEL.strip() + "\n", encoding="utf-8")
 
-    # Seed bundled directory skills from data_seed/default_skills or data/default_skills
-    # (e.g. vector-asset-sourcing, pdf-vector-rebuilder)
-    for seed_root in (BASE_DIR / "data_seed" / "default_skills", BASE_DIR / "data" / "default_skills"):
-        if not seed_root.is_dir():
-            continue
-        for src_skill_dir in sorted(seed_root.iterdir()):
-            if not src_skill_dir.is_dir():
-                continue
-            dest_skill_dir = CLAUDE_SKILLS_DIR / src_skill_dir.name
-            if not (dest_skill_dir / "SKILL.md").is_file() or needs_upgrade:
-                shutil.copytree(src_skill_dir, dest_skill_dir, dirs_exist_ok=True)
+    if needs_upgrade or not CLAUDE_FONTS_CATALOG_PATH.is_file():
+        try:
+            write_fonts_catalog()
+        except Exception:
+            pass
 
     if needs_upgrade:
         try:
@@ -616,6 +915,12 @@ def _bootstrap_tools_worker() -> None:
             logger.info("Persistent volume ichiga vectorcraft-web yuklanmoqda...")
             install_vectorcraft_web_bundle()
 
+        # 5. Install curated OFL Google Print Font Pack into /app/data/fonts/print_pack if not present
+        if not any(PRINT_FONTS_PACK_DIR.glob("*.ttf")):
+            _BOOTSTRAP_STATE["step"] = "Poligrafiya shriftlari yuklanmoqda..."
+            logger.info("Persistent volume ichiga OFL print shriftlar yuklanmoqda...")
+            _install_print_font_pack()
+
         _BOOTSTRAP_STATE["step"] = ""
         _BOOTSTRAP_STATE["error"] = ""
         logger.info("Barcha AI va VectorCraft vositalari /app/data ichida tayyor!")
@@ -634,6 +939,7 @@ def start_background_tools_bootstrap() -> None:
         not shutil.which("claude")
         or not shutil.which("vectorcraft-cli")
         or not (VECTORCRAFT_WEB_DIR / "index.html").is_file()
+        or not any(PRINT_FONTS_PACK_DIR.glob("*.ttf"))
     )
     if not need_install:
         return
@@ -764,6 +1070,12 @@ def get_system_status() -> Dict[str, Any]:
     auth_info = _check_claude_auth(claude_ok)
     skills = list_skills()
     assets = list_assets()
+    fonts_cat = get_fonts_catalog()
+    try:
+        import vtracer  # type: ignore  # noqa: F401
+        vtracer_ok = True
+    except ImportError:
+        vtracer_ok = False
 
     return {
         "claude_cli": {
@@ -782,6 +1094,8 @@ def get_system_status() -> Dict[str, Any]:
         "workspace_dir": str(CLAUDE_WORKSPACE_DIR),
         "skills_count": len(skills),
         "assets_count": len(assets),
+        "fonts_count": len(fonts_cat.get("families") or []),
+        "vtracer_installed": vtracer_ok,
     }
 
 
@@ -966,6 +1280,8 @@ def save_asset(filename: str, raw_bytes: bytes) -> Dict[str, Any]:
         raise ValueError("Fayl nomi bo'sh bo'lishi mumkin emas.")
     target = CLAUDE_ASSETS_DIR / safe_name
     target.write_bytes(raw_bytes)
+    if target.suffix.lower() in FONT_EXTENSIONS:
+        refresh_font_cache()
     return {
         "name": target.name,
         "ext": target.suffix.lower(),
@@ -978,7 +1294,10 @@ def delete_asset(filename: str) -> Dict[str, Any]:
     target = CLAUDE_ASSETS_DIR / safe_name
     if not target.is_file():
         raise FileNotFoundError(f"Asset topilmadi: {safe_name}")
+    is_font = target.suffix.lower() in FONT_EXTENSIONS
     target.unlink()
+    if is_font:
+        refresh_font_cache()
     return {"ok": True, "deleted": safe_name}
 
 
@@ -1064,6 +1383,33 @@ def _render_pdf_preview_png(pdf_path: Path, png_path: Path, dpi: int = 180) -> b
         return False
 
 
+def _sanitize_pdf_capheight(pdf_path: Path) -> bool:
+    """Ensure every /FontDescriptor in `pdf_path` has /CapHeight so CorelDRAW opens it cleanly."""
+    try:
+        raw = pdf_path.read_bytes()
+        doc = fitz.open("pdf", raw)
+        modified = False
+        try:
+            for xref in range(1, doc.xref_length()):
+                try:
+                    obj = doc.xref_object(xref, compressed=False)
+                    if "/Type /FontDescriptor" in obj and "/CapHeight" not in obj:
+                        ascent_type, ascent_val = doc.xref_get_key(xref, "Ascent")
+                        cap_h = ascent_val if (ascent_type in ("int", "float") and ascent_val) else "700"
+                        doc.xref_set_key(xref, "CapHeight", str(cap_h))
+                        modified = True
+                except Exception:
+                    continue
+            if modified:
+                pdf_path.write_bytes(doc.tobytes(garbage=3, deflate=True))
+                return True
+        finally:
+            doc.close()
+    except Exception:
+        pass
+    return False
+
+
 def _ensure_dual_outputs(out_dir: Path, preferred_stem: str) -> List[str]:
     """
     Ensure that for any generated design in `out_dir`, both `.vectorcraft` and `.pdf`
@@ -1123,8 +1469,9 @@ def _ensure_dual_outputs(out_dir: Path, preferred_stem: str) -> List[str]:
             if ok:
                 notes.append(f"{pdf_file.name} -> {target_vc.name} yaratildi.")
 
-    # 4. Render PNG previews for all PDFs
+    # 4. CorelDRAW /CapHeight sanitization + PNG previews for all PDFs
     for pdf_file in sorted(out_dir.glob("*.pdf")):
+        _sanitize_pdf_capheight(pdf_file)
         preview_png = out_dir / f"{pdf_file.stem}_preview.png"
         if not preview_png.is_file():
             _render_pdf_preview_png(pdf_file, preview_png)
@@ -1489,6 +1836,7 @@ def run_ai_design_job(
     source_job_id: Optional[str] = None,
     source_filename: Optional[str] = None,
     model: Optional[str] = None,
+    auto_route_skills: bool = True,
     run: Optional["GenerationRun"] = None,
 ) -> Dict[str, Any]:
     """
@@ -1512,6 +1860,7 @@ def run_ai_design_job(
     job_id, job_dir = create_job("vcraft")
     in_dir = job_dir / "inputs"
     out_dir = job_dir / "outputs"
+    qa_dir = (job_dir / "qa").resolve()
 
     safe_stem = _slugify(Path(output_basename).stem or "design")
 
@@ -1533,26 +1882,43 @@ def run_ai_design_job(
     target_vc_path = (out_dir / f"{safe_stem}.vectorcraft").resolve()
     target_pdf_path = (out_dir / f"{safe_stem}.pdf").resolve()
 
+    # Smart Skill Router — activate only relevant skills for this job mode
+    routing = route_skills_for_job(
+        prompt=clean_prompt,
+        input_filenames=[p.name for p in saved_inputs],
+        width_mm=width_mm,
+        height_mm=height_mm,
+        requested_skills=skill_slugs,
+        auto_route=auto_route_skills,
+    )
+    active_skills: List[str] = routing["skills"]
+    route_mode: str = routing["mode"]
+    run.log(
+        f"Smart Router: rejim={route_mode} | faol skillar: {', '.join(active_skills) or 'yo‘q'}",
+        kind="info",
+    )
+
     # Build instructions for Claude Code
     prompt_sections: List[str] = [
-        "Siz PrintGoo platformasida VectorCraft MCP (`mcp__vectorcraft__*`) orqali professional dizayn yaratuvchi AI dizaynersiz.",
+        "Siz PrintGoo platformasida bosmaga tayyor CMYK vektor dizaynlar yaratuvchi AI bosh dizaynersiz.",
         f"\n## Foydalanuvchi Topshirig'i:\n{clean_prompt}",
     ]
 
     pdf_inputs = [p for p in saved_inputs if p.suffix.lower() == ".pdf"]
     has_pdf_input = len(pdf_inputs) > 0
     is_multi_pdf_batch = len(pdf_inputs) > 1
+    is_pdf_vectorize_mode = route_mode == "pdf_vectorize"
 
     batch_pdf_mappings: List[Tuple[Path, Path]] = []
     if is_multi_pdf_batch:
         used_names: set[str] = set()
         for idx_p, inp in enumerate(pdf_inputs, start=1):
             raw_stem = re.sub(r"^\d+_", "", inp.stem) or inp.stem
-            safe_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", raw_stem).strip("_") or f"file_{idx_p}"
-            cand = f"{safe_stem}_vector.pdf"
+            pdf_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", raw_stem).strip("_") or f"file_{idx_p}"
+            cand = f"{pdf_stem}_vector.pdf"
             n = 2
             while cand.lower() in used_names:
-                cand = f"{safe_stem}_{n}_vector.pdf"
+                cand = f"{pdf_stem}_{n}_vector.pdf"
                 n += 1
             used_names.add(cand.lower())
             batch_pdf_mappings.append((inp.resolve(), (out_dir / cand).resolve()))
@@ -1561,10 +1927,12 @@ def run_ai_design_job(
         w_pt = round(width_mm * PT_PER_MM, 4)
         h_pt = round(height_mm * PT_PER_MM, 4)
         prompt_sections.append(
-            f"\n## Aniq Dizayn O'lchami:\n"
+            f"\n## Aniq Dizayn O'lchami (CMYK):\n"
             f"- Kenglik (Width): **{width_mm} mm** (`{w_pt} pt`)\n"
             f"- Balandlik (Height): **{height_mm} mm** (`{h_pt} pt`)\n"
-            f"VectorCraft'da yangi hujjat yaratishda `run_command` -> `file.new` ga aynan `{{\"width\": {w_pt}, \"height\": {h_pt}}}` bering."
+            f"VectorCraft'da yangi hujjat yaratishda `run_command` -> `file.new` ga "
+            f"`{{\"width\": \"{width_mm:g} mm\", \"height\": \"{height_mm:g} mm\", \"units\": \"Millimeters\", \"colorMode\": \"cmyk\", \"rasterEffectsPpi\": 300}}` "
+            f"(yoki pt qiymatlari `{w_pt}` × `{h_pt}` + `\"colorMode\": \"cmyk\"`) bering."
         )
     elif has_pdf_input:
         prompt_sections.append(
@@ -1573,18 +1941,23 @@ def run_ai_design_job(
             "Har bir kiruvchi PDF ning **aniq asl sahifa sonini, MediaBox/CropBox o'lchamini va elementlar joylashuvini** 100% saqlab qoling (`pdf-vector-rebuilder` skillidagi `inspect_pdf.py` va `verify_pdf.py` dan foydalaning)."
         )
 
-    if skill_slugs:
+    if active_skills:
         skill_paths = []
-        for slug in skill_slugs:
+        for slug in active_skills:
             sp = (CLAUDE_SKILLS_DIR / Path(slug).name / "SKILL.md").resolve()
             if sp.is_file():
                 skill_paths.append(f"- `{sp}` (Skill: `{slug}`)")
         if skill_paths:
             prompt_sections.append(
-                "\n## Foydalanish Shart Bo'lgan Maxsus Skillar:\n"
+                f"\n## Foydalanish Shart Bo'lgan Maxsus Skillar (Rejim: `{route_mode}`):\n"
                 "Ishni boshlashdan oldin quyidagi Skill fayllarini `Read` orqali o'qing va ulardagi qoidalarga amal qiling:\n"
                 + "\n".join(skill_paths)
             )
+
+    if not is_pdf_vectorize_mode:
+        prompt_sections.append(
+            "\n## Mavjud Poligrafiya Shriftlari:\n" + get_prompt_fonts_summary()
+        )
 
     if asset_names:
         asset_paths = []
@@ -1608,32 +1981,47 @@ def run_ai_design_job(
             + "\n".join(in_lines)
         )
 
+    render_audit_script = (CLAUDE_SKILLS_DIR / "vectorcraft-master" / "scripts" / "render_audit.py").resolve()
+    dim_flags = (
+        f" --width-mm {width_mm:g} --height-mm {height_mm:g}"
+        if (width_mm and height_mm and width_mm > 0 and height_mm > 0)
+        else ""
+    )
+
     if is_multi_pdf_batch:
         mapping_lines = [f"  - `{inp}` -> `{outp}`" for inp, outp in batch_pdf_mappings]
         prompt_sections.append(
             f"\n## MAJBURIY CHIQISH FAYLLARI — KO'P FAYLLI BATCH REJIMI ({len(batch_pdf_mappings)} ta PDF):\n"
             f"Foydalanuvchi **{len(batch_pdf_mappings)} ta PDF fayl** yuklagan. Har birini **alohida-alohida** 100% CMYK K100 vektorli PDF qilib, quyidagi mos manzillarga saqlang (fayllarni bittaga birlashtirmang):\n"
             + "\n".join(mapping_lines)
-            + f"\n- **Konsistensiya qoidasi:** Agar fayllar bir xil brend/kolleksiyaga tegishli bo'lsa, umumiy logotipni **BIR MARTA** trace qiling va barcha PDF larda aynan bir xil `ginetex` SVG belgilar, CMYK K100 rang va `ean13_k100.py` uslubidan foydalaning.\n"
-            f"- Har bir chiqish PDF ni `verify_pdf.py` bilan tekshiring (`0` ta rastr, asl sahifa soni va o'lchami aniq).\n"
+            + f"\n- **Konsistensiya qoidasi:** Agar fayllar bir xil brend/kolleksiyaga tegishli bo'lsa, umumiy logotipni **BIR MARTA** trace qiling (`trace_raster.py --mode auto`) va barcha PDF larda aynan bir xil `ginetex` SVG belgilar, CMYK K100 rang va `ean13_k100.py` uslubidan foydalaning.\n"
+            f"- Har bir chiqish PDF ni `verify_pdf.py` bilan tekshiring (`0` ta rastr, asl sahifa soni va o'lchami aniq) va `compare_page_001.png` ni `Read` bilan ko'zdan kechiring.\n"
             f"- Barcha yakuniy fayllar `{out_dir.resolve()}` papkasi ichida bo'lishi shart. Yakunda har bir fayl bo'yicha o'zbek tilida qisqa hisobot yozing."
         )
-    elif has_pdf_input:
+    elif is_pdf_vectorize_mode:
         prompt_sections.append(
             f"\n## MAJBURIY CHIQISH FAYLLARI (Outputs):\n"
-            f"- Agar `pdf-vector-rebuilder` (PyMuPDF in-place / programmatik vektor yig'ish) usulini qo'llasangiz, 100% vektorli yakuniy PDF faylni to'g'ridan-to'g'ri `{target_pdf_path}` manziliga saqlang (backend preview va `.vectorcraft` nusxasini avtomatik tayyorlaydi).\n"
-            f"- Agar VectorCraft MCP orqali ishlasangiz, quyidagi ikkala manzilga saqlang:\n"
-            f"  1. `{target_vc_path}` (`save_file` -> `{{\"path\": \"{target_vc_path}\", \"preview\": true}}`)\n"
-            f"  2. `{target_pdf_path}` (`export` -> `{{\"path\": \"{target_pdf_path}\", \"format\": \"pdf\"}}`)\n"
+            f"- `pdf-vector-rebuilder` (PyMuPDF in-place / programmatik vektor yig'ish) orqali 100% vektorli yakuniy PDF faylni to'g'ridan-to'g'ri `{target_pdf_path}` manziliga saqlang (backend preview va `.vectorcraft` nusxasini avtomatik tayyorlaydi).\n"
+            f"- `verify_pdf.py` ni yurgizing va `compare_page_001.png` ni `Read` bilan ko'zdan kechiring.\n"
             f"Barcha yakuniy fayllar `{out_dir.resolve()}` papkasi ichida bo'lishi shart. Yakunda bajargan ishlaringiz va `verify_pdf.py` natijasi haqida o'zbek tilida qisqa hisobot yozing."
         )
     else:
         prompt_sections.append(
-            f"\n## MAJBURIY CHIQISH FAYLLARI (Outputs):\n"
-            f"Dizayn tayyor bo'lgach, uni VectorCraft MCP orqali quyidagi IKKALA manzilga aniq saqlang:\n"
-            f"1. VectorCraft standart fayli: `{target_vc_path}` (`save_file` -> `{{\"path\": \"{target_vc_path}\", \"preview\": true}}`)\n"
-            f"2. Bosma PDF fayli: `{target_pdf_path}` (`export` -> `{{\"path\": \"{target_pdf_path}\", \"format\": \"pdf\"}}`)\n"
-            f"Barcha fayllar `{out_dir.resolve()}` papkasi ichida bo'lishi shart. Yakunda bajargan ishlaringiz haqida o'zbek tilida qisqa va tushunarli hisobot yozing."
+            f"\n## MAJBURIY CHIQISH FAYLLARI VA VIZUAL QA (Visual Self-Critique Gate):\n"
+            f"1. Dizaynni VectorCraft MCP orqali quyidagi IKKALA manzilga saqlang:\n"
+            f"   - VectorCraft tahrirlanadigan fayli: `{target_vc_path}` (`save_file` -> `{{\"path\": \"{target_vc_path}\", \"preview\": true}}`)\n"
+            f"   - Bosma PDF fayli: `{target_pdf_path}` (`export` -> `{{\"path\": \"{target_pdf_path}\", \"format\": \"pdf\"}}`)\n"
+            f"2. **DARHOL yakunlamang!** Quyidagi deterministik QA + 240 DPI render skriptini `Bash` orqali ishga tushiring:\n"
+            f"   ```bash\n"
+            f"   python \"{render_audit_script}\" \"{target_pdf_path}\" --out \"{qa_dir}\"{dim_flags} --safe-mm 2.5\n"
+            f"   ```\n"
+            f"3. Hosil bo'lgan `{qa_dir / 'page_001_clean.png'}` va `{qa_dir / 'page_001_qa_grid.png'}` rasmlarini **`Read` tool bilan ochib KO'Z BILAN TEKSHIRING**:\n"
+            f"   - Matnlar artboarddan chiqib ketmaganmi, safe-margin (ko'k chiziq) ichidami, bir-biriga tegmayaptimi?\n"
+            f"   - Barcha Lotin/Kirill (`O'`, `G'`, `Ў`, `Қ`, `Ғ`, `Ҳ`) harflari to'g'ri chiqqanmi?\n"
+            f"   - Kompozitsiya, balans, kontrast, shrift ierarxiyasi va SVG simvollar professional ko'rinishdami?\n"
+            f"   - `qa_report.json` da `passed: true` va RGB/Rich Black muammolari yo'qmi?\n"
+            f"4. Agar bitta ham kamchilik aniqlansa, VectorCraft'da tuzating, `.vectorcraft` va `.pdf` ni qayta saqlang, `render_audit.py` ni qayta yurgizing va yakuniy `page_001_clean.png` ni `Read` bilan tasdiqlang.\n"
+            f"Barcha yakuniy fayllar `{out_dir.resolve()}` papkasi ichida bo'lishi shart. Yakunda dizayn va QA tekshiruvi haqida o'zbek tilida qisqa hisobot yozing."
         )
 
     full_prompt = "\n".join(prompt_sections)
@@ -1693,7 +2081,8 @@ def run_ai_design_job(
         "tool": "vcraft",
         "created_at": time.time(),
         "prompt": clean_prompt,
-        "skill_slugs": skill_slugs or [],
+        "skill_slugs": active_skills,
+        "routing": routing,
         "asset_names": asset_names or [],
         "width_mm": width_mm,
         "height_mm": height_mm,
@@ -1716,6 +2105,7 @@ def run_ai_design_job(
         "cost_usd": cost_usd,
         "num_turns": num_turns,
         "conversion_notes": conversion_notes,
+        "routing": routing,
         "width_mm": width_mm,
         "height_mm": height_mm,
         **outputs_payload,
@@ -1850,28 +2240,49 @@ def list_terminal_uploads() -> List[Dict[str, Any]]:
     return items[:40]
 
 
+MAX_TERMINAL_OUTPUTS = 200
+
+
+def _scan_terminal_outputs(root: Path) -> List[Tuple[str, Path, os.stat_result]]:
+    """Files under `outputs/` (subfolders included) as (relative posix path, path, stat)."""
+    found: List[Tuple[str, Path, os.stat_result]] = []
+    # os.walk skips folders that disappear mid-scan (Claude may be writing while we poll).
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        for name in filenames:
+            if name.startswith(".") or name.endswith("_preview.png"):
+                continue
+            path = Path(dirpath) / name
+            try:
+                if not path.is_file() or not path.resolve().is_relative_to(root):
+                    continue
+                stat = path.stat()
+            except OSError:
+                continue
+            found.append((path.relative_to(root).as_posix(), path, stat))
+    found.sort(key=lambda item: item[2].st_mtime, reverse=True)
+    return found[:MAX_TERMINAL_OUTPUTS]
+
+
 def list_terminal_outputs(sync_dual: bool = False) -> Dict[str, Any]:
-    """List design files inside `/app/data/claude_workspace/outputs/`."""
+    """List design files inside `/app/data/claude_workspace/outputs/` and its subfolders."""
     CLAUDE_OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
     notes: List[str] = []
     if sync_dual:
         notes = _ensure_dual_outputs(CLAUDE_OUTPUTS_DIR, "design")
 
     items: List[Dict[str, Any]] = []
-    for p in sorted(CLAUDE_OUTPUTS_DIR.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True):
-        if not p.is_file() or p.name.endswith("_preview.png"):
-            continue
+    for rel_name, p, stat in _scan_terminal_outputs(CLAUDE_OUTPUTS_DIR.resolve()):
         preview_name: Optional[str] = None
-        cand = CLAUDE_OUTPUTS_DIR / f"{p.stem}_preview.png"
-        if cand.is_file():
-            preview_name = cand.name
+        if p.with_name(f"{p.stem}_preview.png").is_file():
+            preview_name = Path(rel_name).with_name(f"{p.stem}_preview.png").as_posix()
         items.append(
             {
-                "filename": p.name,
+                "filename": rel_name,
                 "stem": p.stem,
                 "ext": p.suffix.lower(),
-                "size_kb": round(p.stat().st_size / 1024.0, 1),
-                "updated_at": p.stat().st_mtime,
+                "size_kb": round(stat.st_size / 1024.0, 1),
+                "updated_at": stat.st_mtime,
                 "preview_file": preview_name,
             }
         )
@@ -1879,21 +2290,25 @@ def list_terminal_outputs(sync_dual: bool = False) -> Dict[str, Any]:
 
 
 def get_terminal_output_path(filename: str) -> Path:
-    safe_name = Path(filename).name
-    target = CLAUDE_OUTPUTS_DIR / safe_name
-    if not target.is_file():
-        raise FileNotFoundError(f"Output fayl topilmadi: {safe_name}")
+    """Resolve a path relative to `outputs/`; anything that escapes that folder is rejected."""
+    root = CLAUDE_OUTPUTS_DIR.resolve()
+    try:
+        target = (root / filename).resolve()
+        found = target.is_relative_to(root) and target.is_file()
+    except (OSError, ValueError):
+        found = False
+    if not found:
+        raise FileNotFoundError(f"Output fayl topilmadi: {filename}")
     return target
 
 
 def delete_terminal_output(filename: str) -> Dict[str, Any]:
-    safe_name = Path(filename).name
-    target = CLAUDE_OUTPUTS_DIR / safe_name
-    if target.is_file():
-        target.unlink()
-    prev = CLAUDE_OUTPUTS_DIR / f"{Path(safe_name).stem}_preview.png"
-    if prev.is_file():
-        prev.unlink()
+    try:
+        target = get_terminal_output_path(filename)
+    except FileNotFoundError:
+        return list_terminal_outputs(sync_dual=False)
+    target.unlink(missing_ok=True)
+    target.with_name(f"{target.stem}_preview.png").unlink(missing_ok=True)
     return list_terminal_outputs(sync_dual=False)
 
 
@@ -1908,7 +2323,7 @@ def promote_terminal_output_to_job(filename: str) -> Dict[str, Any]:
     out_dir = job_dir / "outputs"
 
     # Copy matching stem files (.vectorcraft, .pdf, .svg)
-    for sibling in CLAUDE_OUTPUTS_DIR.glob(f"{stem}.*"):
+    for sibling in src.parent.glob(f"{glob.escape(stem)}.*"):
         if sibling.is_file():
             shutil.copy2(sibling, out_dir / sibling.name)
 

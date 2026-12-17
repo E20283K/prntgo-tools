@@ -477,6 +477,8 @@ export interface AiDesignStatusResponse {
   workspace_dir: string
   skills_count: number
   assets_count: number
+  fonts_count?: number
+  vtracer_installed?: boolean
 }
 
 export interface AiSkillFileItem {
@@ -522,6 +524,13 @@ export interface AiDesignGenerateResponse {
   cost_usd?: number | null
   num_turns?: number | null
   conversion_notes: string[]
+  routing?: {
+    mode: string
+    skills: string[]
+    skipped_skills: string[]
+    reason: string
+    auto_routed: boolean
+  }
   width_mm?: number | null
   height_mm?: number | null
   output_files: AiDesignOutputFile[]
@@ -563,7 +572,9 @@ export interface AiTerminalOutputItem {
 }
 
 export function terminalOutputFileUrl(filename: string, inline = false): string {
-  const base = `/api/ai-design/terminal/outputs/${encodeURIComponent(filename)}`
+  // `filename` may include subfolders of outputs/, so keep the slashes
+  const path = filename.split("/").map(encodeURIComponent).join("/")
+  const base = `/api/ai-design/terminal/outputs/${path}`
   return inline ? `${base}?inline=true` : base
 }
 

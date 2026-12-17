@@ -10,6 +10,7 @@ import mimetypes
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 
 from fastapi import (
     Depends,
@@ -193,7 +194,8 @@ def _render_pdf_bytes_to_png_response(
         content=png_bytes,
         media_type="image/png",
         headers={
-            "Content-Disposition": f'inline; filename="{safe_stem}_p{idx + 1}.png"',
+            # filename* keeps non-Latin names (HTTP headers are Latin-1 only)
+            "Content-Disposition": f"inline; filename*=utf-8''{quote(safe_stem)}_p{idx + 1}.png",
             "X-Page-Count": str(total_pages),
             "X-Page-Index": str(idx),
             "Access-Control-Expose-Headers": "X-Page-Count, X-Page-Index",
@@ -253,9 +255,7 @@ def download_job_file(
     media_type = media_map.get(ext, "application/octet-stream")
     if inline or ext == ".png":
         return FileResponse(
-            str(path),
-            media_type=media_type,
-            headers={"Content-Disposition": f'inline; filename="{path.name}"'},
+            str(path), media_type=media_type, filename=path.name, content_disposition_type="inline"
         )
     return FileResponse(str(path), media_type=media_type, filename=path.name)
 
@@ -1681,6 +1681,11 @@ def ai_design_save_workspace_config(body: WorkspaceConfigSaveRequest) -> Dict[st
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@app.get("/api/ai-design/fonts", dependencies=[Depends(require_auth)])
+def ai_design_list_fonts(refresh: bool = Query(False)) -> Dict[str, Any]:
+    return claude_design_service.get_fonts_catalog(force_refresh=refresh)
+
+
 @app.post("/api/ai-design/generate", dependencies=[Depends(require_auth)])
 async def ai_design_generate(
     prompt: str = Form(...),
@@ -1692,10 +1697,11 @@ async def ai_design_generate(
     source_job_id: Optional[str] = Form(None),
     source_filename: Optional[str] = Form(None),
     model: Optional[str] = Form(None),
+    auto_route_skills: bool = Form(True),
     files: Optional[List[UploadFile]] = File(None),
 ) -> Dict[str, Any]:
     try:
-        skill_slugs = json.loads(skill_slugs_json) if skill_slugs_json else []
+        skill_slugs = json.loads(skill_slugs_json) if skill_slugs_json else None
         asset_names = json.loads(asset_names_json) if asset_names_json else []
         w_mm = float(width_mm) if (width_mm and width_mm.strip()) else None
         h_mm = float(height_mm) if (height_mm and height_mm.strip()) else None
@@ -1717,6 +1723,7 @@ async def ai_design_generate(
             source_job_id=source_job_id,
             source_filename=source_filename,
             model=model,
+            auto_route_skills=auto_route_skills,
         )
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -1733,6 +1740,7 @@ async def ai_design_generate_start(
     source_job_id: Optional[str] = Form(None),
     source_filename: Optional[str] = Form(None),
     model: Optional[str] = Form(None),
+    auto_route_skills: bool = Form(True),
     files: Optional[List[UploadFile]] = File(None),
 ) -> Dict[str, Any]:
     """Start generation in the background; poll /generate/runs/{run_id} for live logs."""
@@ -1745,7 +1753,7 @@ async def ai_design_generate_start(
                 uploaded_files.append((f.filename, await f.read()))
         return claude_design_service.start_ai_design_run(
             prompt=prompt,
-            skill_slugs=json.loads(skill_slugs_json) if skill_slugs_json else [],
+            skill_slugs=json.loads(skill_slugs_json) if skill_slugs_json else None,
             asset_names=json.loads(asset_names_json) if asset_names_json else [],
             width_mm=float(width_mm) if (width_mm and width_mm.strip()) else None,
             height_mm=float(height_mm) if (height_mm and height_mm.strip()) else None,
@@ -1754,6 +1762,7 @@ async def ai_design_generate_start(
             source_job_id=source_job_id,
             source_filename=source_filename,
             model=model,
+            auto_route_skills=auto_route_skills,
         )
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -1853,7 +1862,7 @@ async def ai_design_terminal_list_outputs(sync: bool = Query(False)) -> Dict[str
     return await asyncio.to_thread(claude_design_service.list_terminal_outputs, sync_dual=sync)
 
 
-@app.get("/api/ai-design/terminal/outputs/{filename}", dependencies=[Depends(require_auth)])
+@app.get("/api/ai-design/terminal/outputs/{filename:path}", dependencies=[Depends(require_auth)])
 def ai_design_terminal_download_output(
     filename: str,
     inline: bool = Query(False),
@@ -1881,19 +1890,17 @@ def ai_design_terminal_download_output(
     media_type = media_map.get(ext, "application/octet-stream")
     if inline or ext == ".png":
         return FileResponse(
-            str(path),
-            media_type=media_type,
-            headers={"Content-Disposition": f'inline; filename="{path.name}"'},
+            str(path), media_type=media_type, filename=path.name, content_disposition_type="inline"
         )
     return FileResponse(str(path), media_type=media_type, filename=path.name)
 
 
-@app.delete("/api/ai-design/terminal/outputs/{filename}", dependencies=[Depends(require_auth)])
+@app.delete("/api/ai-design/terminal/outputs/{filename:path}", dependencies=[Depends(require_auth)])
 def ai_design_terminal_delete_output(filename: str) -> Dict[str, Any]:
     return claude_design_service.delete_terminal_output(filename)
 
 
-@app.post("/api/ai-design/terminal/outputs/{filename}/to-job", dependencies=[Depends(require_auth)])
+@app.post("/api/ai-design/terminal/outputs/{filename:path}/to-job", dependencies=[Depends(require_auth)])
 async def ai_design_terminal_output_to_job(filename: str) -> Dict[str, Any]:
     try:
         return await asyncio.to_thread(claude_design_service.promote_terminal_output_to_job, filename)

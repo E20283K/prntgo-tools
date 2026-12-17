@@ -60,6 +60,12 @@ import {
   type VectorCraftHandoff,
 } from "@/lib/api"
 
+const OUTPUTS_POLL_MS = 4000
+
+function baseName(filename: string): string {
+  return filename.slice(filename.lastIndexOf("/") + 1)
+}
+
 interface ClaudeTerminalProps {
   active: boolean
   skills: AiSkillSummary[]
@@ -102,6 +108,8 @@ export function ClaudeTerminal({
   const [quickPrompt, setQuickPrompt] = useState("")
   const [outputs, setOutputs] = useState<AiTerminalOutputItem[]>([])
   const [outputsLoading, setOutputsLoading] = useState(false)
+  const [outputsError, setOutputsError] = useState<string | null>(null)
+  const outputsBusyRef = useRef(false)
   const [previewPdfFile, setPreviewPdfFile] = useState<string | null>(null)
   const [promotingFile, setPromotingFile] = useState<string | null>(null)
 
@@ -115,8 +123,11 @@ export function ClaudeTerminal({
     }
   }, [])
 
-  const loadOutputs = useCallback(async (sync = false) => {
-    setOutputsLoading(true)
+  // `silent` is the background poll: no spinner, and it yields to a request in flight
+  const loadOutputs = useCallback(async (sync = false, silent = false) => {
+    if (silent && outputsBusyRef.current) return
+    outputsBusyRef.current = true
+    if (!silent) setOutputsLoading(true)
     try {
       const res = await apiFetch(
         `/api/ai-design/terminal/outputs?sync=${sync ? "true" : "false"}`
@@ -124,23 +135,38 @@ export function ClaudeTerminal({
       const data: { outputs: AiTerminalOutputItem[]; notes: string[] } =
         await res.json()
       setOutputs(data.outputs)
+      setOutputsError(null)
       if (sync && data.notes?.length) {
         toast.success(data.notes.join(" "))
       }
       const firstPdf = data.outputs.find((o) => o.ext === ".pdf")
-      if (firstPdf) {
-        setPreviewPdfFile((prev) => prev ?? firstPdf.filename)
-      }
-    } catch {
-      // ignore background poll errors
+      setPreviewPdfFile((prev) =>
+        prev && data.outputs.some((o) => o.filename === prev)
+          ? prev
+          : (firstPdf?.filename ?? null)
+      )
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Noma'lum xato"
+      setOutputsError(message)
+      if (!silent) toast.error(`Fayllar ro'yxati olinmadi: ${message}`)
     } finally {
-      setOutputsLoading(false)
+      outputsBusyRef.current = false
+      if (!silent) setOutputsLoading(false)
     }
   }, [])
 
+  // Refresh the list while the terminal tab is on screen
   useEffect(() => {
-    void loadOutputs(false)
-  }, [loadOutputs])
+    if (!active) return
+    const poll = () => {
+      // offsetParent is null while another tool's tab hides this one
+      if (document.hidden || !containerRef.current?.offsetParent) return
+      void loadOutputs(false, true)
+    }
+    void loadOutputs(false, true)
+    const timer = window.setInterval(poll, OUTPUTS_POLL_MS)
+    return () => window.clearInterval(timer)
+  }, [active, loadOutputs])
 
   // Initialize xterm.js and connect WebSocket
   const connectTerminal = useCallback(
@@ -366,7 +392,7 @@ export function ClaudeTerminal({
   async function handleDeleteOutput(filename: string) {
     try {
       const res = await apiFetch(
-        `/api/ai-design/terminal/outputs/${encodeURIComponent(filename)}`,
+        terminalOutputFileUrl(filename),
         { method: "DELETE" }
       )
       const data: { outputs: AiTerminalOutputItem[] } = await res.json()
@@ -394,7 +420,7 @@ export function ClaudeTerminal({
     setPromotingFile(filename)
     try {
       const res = await apiFetch(
-        `/api/ai-design/terminal/outputs/${encodeURIComponent(filename)}/to-job`,
+        `${terminalOutputFileUrl(filename)}/to-job`,
         { method: "POST" }
       )
       const job: AiDesignGenerateResponse = await res.json()
@@ -738,6 +764,15 @@ export function ClaudeTerminal({
           </CardHeader>
 
           <CardContent className="space-y-2.5">
+            {outputsError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-destructive/40 bg-destructive/10 p-2.5 text-xs text-destructive"
+              >
+                Fayllar ro'yxati yangilanmadi: {outputsError}
+              </div>
+            )}
+
             {outputs.length === 0 ? (
               <div className="rounded-lg border border-dashed p-5 text-center text-xs text-muted-foreground">
                 Hozircha <code>outputs/</code> papkasida fayl yo'q. Terminalda
@@ -746,7 +781,7 @@ export function ClaudeTerminal({
                   "outputs/etiketka.vectorcraft va outputs/etiketka.pdf qilib
                   dizayn yarat"
                 </span>{" "}
-                deb yozing va <strong>Sinxronlash</strong> tugmasini bosing.
+                deb yozing. Fayl tayyor bo'lgach, shu yerda o'zi paydo bo'ladi.
               </div>
             ) : (
               <div className="max-h-[280px] space-y-2 overflow-y-auto pr-1">
@@ -779,7 +814,7 @@ export function ClaudeTerminal({
                           render={
                             <a
                               href={terminalOutputFileUrl(item.filename)}
-                              download={item.filename}
+                              download={baseName(item.filename)}
                             />
                           }
                         >
@@ -806,7 +841,7 @@ export function ClaudeTerminal({
                           className="h-6 gap-1 px-2 text-[11px]"
                           onClick={() =>
                             onOpenInVectorCraft({
-                              filename: item.filename,
+                              filename: baseName(item.filename),
                               downloadUrl: terminalOutputFileUrl(item.filename),
                               sourceLabel: "Claude Terminal",
                             })
@@ -976,7 +1011,7 @@ export function ClaudeTerminal({
             src={terminalOutputFileUrl(previewPdfFile, true)}
             title={previewPdfFile}
             downloadUrl={terminalOutputFileUrl(previewPdfFile)}
-            downloadFilename={previewPdfFile}
+            downloadFilename={baseName(previewPdfFile)}
             iframeClassName="h-[320px]"
           />
         )}

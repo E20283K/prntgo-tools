@@ -8,11 +8,19 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     VECTORCRAFT_WEB_DIR=/app/data/vectorcraft_web \
     PATH="/app/data/tools/npm-global/bin:/app/data/tools/node/bin:/app/data/tools/bin:${PATH}"
 
-# Lightweight OS packages only (~15s). Heavy AI tools (Node, Claude Code, VectorCraft CLI & Web)
-# are persisted once in the /app/data volume so Docker builds always finish in <1 minute!
+# Lightweight OS packages + curated OFL print fonts (~25s). Heavy AI tools (Node, Claude Code,
+# VectorCraft CLI & Web, Google print font pack) persist once in the /app/data volume.
 RUN apt-get update && apt-get install -y --no-install-recommends \
+    fontconfig \
     fonts-liberation \
     fonts-dejavu-core \
+    fonts-paratype \
+    fonts-roboto \
+    fonts-open-sans \
+    fonts-ebgaramond \
+    fonts-inter \
+    fonts-lobster \
+    fonts-lato \
     curl \
     ca-certificates \
     unzip \
@@ -22,7 +30,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libxkbcommon0 \
     potrace \
     ghostscript \
-    && rm -rf /var/lib/apt/lists/*
+    && (apt-get install -y --no-install-recommends fonts-montserrat || true) \
+    && rm -rf /var/lib/apt/lists/* \
+    && printf '<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">\n<fontconfig>\n  <dir>/app/data/fonts</dir>\n  <dir>/app/data/claude_workspace/assets</dir>\n</fontconfig>\n' > /etc/fonts/local.conf \
+    && fc-cache -f
 
 WORKDIR /app
 
@@ -35,7 +46,7 @@ COPY bot/ ./bot/
 COPY data/ ./data_seed/
 
 # Entrypoint script seeds /app/data volume on first run without overwriting user changes
-RUN printf '#!/bin/sh\nset -e\nmkdir -p /app/data/sela_templates /app/data/sela_set /app/data/fonts /app/data/jobs /app/data/tools/bin /app/data/vectorcraft_web /app/data/claude_home /app/data/claude_workspace/.claude/skills /app/data/claude_workspace/assets /app/data/claude_workspace/uploads /app/data/claude_workspace/outputs\nif [ ! -f /app/data/gears.json ] && [ -f /app/data_seed/gears.json ]; then cp /app/data_seed/gears.json /app/data/gears.json; fi\nif [ -z "$(ls -A /app/data/sela_set 2>/dev/null)" ] && [ -d /app/data_seed/sela_set ]; then cp -r /app/data_seed/sela_set/* /app/data/sela_set/ 2>/dev/null || true; fi\nif [ -z "$(ls -A /app/data/sela_templates 2>/dev/null)" ] && [ -d /app/data_seed/sela_templates ]; then cp -r /app/data_seed/sela_templates/* /app/data/sela_templates/ 2>/dev/null || true; fi\nif [ -f /app/data/sela_templates/template.pdf ] && [ -f /app/data_seed/sela_templates/template.pdf ] && [ "$(wc -c < /app/data/sela_templates/template.pdf)" -lt 5000 ]; then cp /app/data_seed/sela_templates/template.pdf /app/data/sela_templates/template.pdf; fi\nif [ -z "$(ls -A /app/data/fonts 2>/dev/null)" ] && [ -d /app/data_seed/fonts ]; then cp -r /app/data_seed/fonts/* /app/data/fonts/ 2>/dev/null || true; fi\nexec "$@"\n' > /entrypoint.sh \
+RUN printf '#!/bin/sh\nset -e\nmkdir -p /app/data/sela_templates /app/data/sela_set /app/data/fonts /app/data/jobs /app/data/tools/bin /app/data/vectorcraft_web /app/data/claude_home /app/data/claude_workspace/.claude/skills /app/data/claude_workspace/assets /app/data/claude_workspace/uploads /app/data/claude_workspace/outputs\nif [ ! -f /app/data/gears.json ] && [ -f /app/data_seed/gears.json ]; then cp /app/data_seed/gears.json /app/data/gears.json; fi\nif [ -z "$(ls -A /app/data/sela_set 2>/dev/null)" ] && [ -d /app/data_seed/sela_set ]; then cp -r /app/data_seed/sela_set/* /app/data/sela_set/ 2>/dev/null || true; fi\nif [ -z "$(ls -A /app/data/sela_templates 2>/dev/null)" ] && [ -d /app/data_seed/sela_templates ]; then cp -r /app/data_seed/sela_templates/* /app/data/sela_templates/ 2>/dev/null || true; fi\nif [ -f /app/data/sela_templates/template.pdf ] && [ -f /app/data_seed/sela_templates/template.pdf ] && [ "$(wc -c < /app/data/sela_templates/template.pdf)" -lt 5000 ]; then cp /app/data_seed/sela_templates/template.pdf /app/data/sela_templates/template.pdf; fi\nif [ -d /app/data_seed/fonts ]; then for f in /app/data_seed/fonts/*; do [ -e "$f" ] || continue; b="$(basename "$f")"; [ -e "/app/data/fonts/$b" ] || cp -r "$f" "/app/data/fonts/$b"; done; fi\nmkdir -p /app/data/fonts/print_pack\nfc-cache -f 2>/dev/null || true\nexec "$@"\n' > /entrypoint.sh \
     && chmod +x /entrypoint.sh
 
 EXPOSE 8000

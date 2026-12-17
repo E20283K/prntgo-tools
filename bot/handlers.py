@@ -1400,26 +1400,26 @@ async def _execute_bot_ai_design(target_msg: Message, state: FSMContext, user_id
 
         await state.set_state(AiDesignStates.running)
 
-    skills = [s["slug"] for s in claude_design_service.list_skills()]
     assets = [a["name"] for a in claude_design_service.list_assets()]
 
     files_note = f"\n📎 Biriktirilgan fayllar: <b>{len(uploaded_files)} ta</b>" if uploaded_files else ""
     wait_msg = await target_msg.answer(
         "⏳ <b>Claude Code + VectorCraft MCP ishlamoqda...</b>"
         f"{files_note}\n"
-        "Maxsus skillar asosida <code>.vectorcraft</code> va <code>.pdf</code> dizayn chizilmoqda (30-90 soniya olishi mumkin)."
+        "Maxsus skillar va vizual QA tekshiruvi asosida <code>.vectorcraft</code> hamda <code>.pdf</code> tayyorlanmoqda (30-120 soniya olishi mumkin)."
     )
 
     try:
         res = await asyncio.to_thread(
             claude_design_service.run_ai_design_job,
             prompt=prompt_text,
-            skill_slugs=skills,
+            skill_slugs=None,
             asset_names=assets,
             width_mm=w_mm,
             height_mm=h_mm,
             output_basename="ai_design",
             uploaded_files=uploaded_files,
+            auto_route_skills=True,
         )
         await wait_msg.delete()
 

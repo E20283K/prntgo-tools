@@ -142,6 +142,87 @@ def detect_horizontal_strip_boxes(png_bytes: bytes, min_items: int = 2) -> List[
     return result
 
 
+def detect_vertical_strip_boxes(png_bytes: bytes, min_items: int = 2) -> List[Dict[str, float]]:
+    """
+    Detects whether a raster image is a vertical column of separate icons (e.g. 4-5 care symbols
+    stacked vertically on a narrow satin label). Returns normalized [0..1] sub-boxes for each icon.
+    """
+    img = Image.open(io.BytesIO(png_bytes)).convert("L")
+    w, h = img.size
+    if h < 24 or w < 8 or (h / max(w, 1)) < 1.8:
+        return []
+
+    pixels = img.load()
+    row_dark = [0] * h
+    for y in range(h):
+        cnt = 0
+        for x in range(w):
+            if pixels[x, y] < 230:
+                cnt += 1
+        row_dark[y] = cnt
+
+    gap_tol = max(2, int(round(w * 0.08)))
+    segments: List[Tuple[int, int]] = []
+    in_seg = False
+    seg_start = 0
+    zero_run = 0
+    for y, cnt in enumerate(row_dark):
+        if cnt > 0:
+            if not in_seg:
+                in_seg = True
+                seg_start = y
+            zero_run = 0
+        else:
+            if in_seg:
+                zero_run += 1
+                if zero_run > gap_tol:
+                    seg_end = y - zero_run + 1
+                    if (seg_end - seg_start) >= max(3, int(w * 0.25)):
+                        segments.append((seg_start, seg_end))
+                    in_seg = False
+                    zero_run = 0
+    if in_seg:
+        seg_end = h - zero_run
+        if (seg_end - seg_start) >= max(3, int(w * 0.25)):
+            segments.append((seg_start, seg_end))
+
+    if len(segments) < min_items:
+        return []
+
+    result: List[Dict[str, float]] = []
+    for sy, ey in segments:
+        x0, x1 = w, 0
+        for y in range(sy, ey):
+            for x in range(w):
+                if pixels[x, y] < 230:
+                    if x < x0:
+                        x0 = x
+                    if x + 1 > x1:
+                        x1 = x + 1
+        if x1 <= x0:
+            x0, x1 = 0, w
+        result.append(
+            {
+                "nx0": round(x0 / w, 4),
+                "ny0": round(sy / h, 4),
+                "nx1": round(x1 / w, 4),
+                "ny1": round(ey / h, 4),
+            }
+        )
+    return result
+
+
+def detect_icon_strip_boxes(png_bytes: bytes, min_items: int = 2) -> Tuple[Optional[str], List[Dict[str, float]]]:
+    """Detects horizontal or vertical multi-icon strips and returns `(orientation, norm_boxes)`."""
+    h_boxes = detect_horizontal_strip_boxes(png_bytes, min_items=min_items)
+    if h_boxes:
+        return "horizontal", h_boxes
+    v_boxes = detect_vertical_strip_boxes(png_bytes, min_items=min_items)
+    if v_boxes:
+        return "vertical", v_boxes
+    return None, []
+
+
 def inspect_pdf(pdf_path: Path, out_dir: Path, dpi: int = 180) -> Dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     pages_dir = out_dir / "pages"
@@ -235,7 +316,7 @@ def inspect_pdf(pdf_path: Path, out_dir: Path, dpi: int = 180) -> Dict[str, Any]
                         if dedup_key not in unique_rasters:
                             crop_path = rasters_dir / f"{dedup_key}_xref{xref}.png"
                             crop_path.write_bytes(png_bytes)
-                            strip_boxes = detect_horizontal_strip_boxes(png_bytes)
+                            strip_orient, strip_boxes = detect_icon_strip_boxes(png_bytes)
                             unique_rasters[dedup_key] = {
                                 "key": dedup_key,
                                 "xrefs": [xref],
@@ -243,6 +324,7 @@ def inspect_pdf(pdf_path: Path, out_dir: Path, dpi: int = 180) -> Dict[str, Any]
                                 "has_smask": has_smask,
                                 "preview_png": str(crop_path.resolve()),
                                 "placement_count": 0,
+                                "strip_orientation": strip_orient,
                                 "strip_sub_boxes_norm": strip_boxes,
                             }
                         else:
@@ -259,6 +341,7 @@ def inspect_pdf(pdf_path: Path, out_dir: Path, dpi: int = 180) -> Dict[str, Any]
                         if dedup_key not in unique_rasters:
                             crop_path = rasters_dir / f"{dedup_key}_xref{xref}.png"
                             crop_path.write_bytes(png_bytes)
+                            strip_orient, strip_boxes = detect_icon_strip_boxes(png_bytes)
                             unique_rasters[dedup_key] = {
                                 "key": dedup_key,
                                 "xrefs": [xref],
@@ -266,7 +349,8 @@ def inspect_pdf(pdf_path: Path, out_dir: Path, dpi: int = 180) -> Dict[str, Any]
                                 "has_smask": False,
                                 "preview_png": str(crop_path.resolve()),
                                 "placement_count": 0,
-                                "strip_sub_boxes_norm": detect_horizontal_strip_boxes(png_bytes),
+                                "strip_orientation": strip_orient,
+                                "strip_sub_boxes_norm": strip_boxes,
                                 "extract_note": str(exc),
                             }
 
@@ -385,6 +469,7 @@ def main() -> None:
                 "xrefs": u["xrefs"],
                 "placement_count": u["placement_count"],
                 "pixel_size": u["pixel_size"],
+                "strip_orientation": u.get("strip_orientation"),
                 "strip_icon_count": len(u["strip_sub_boxes_norm"]),
                 "preview_png": u["preview_png"],
             }

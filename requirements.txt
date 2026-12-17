@@ -7,3 +7,4 @@ reportlab>=4.2.0
 svglib>=1.5.1
 openpyxl>=3.1.0
 aiogram>=3.13.0
+vtracer>=0.6.11
