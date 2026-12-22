@@ -242,9 +242,83 @@ export function ResizerTab({
   const [result, setResult] = useState<ResizerRunResponse | null>(null)
   const [previewResultIdx, setPreviewResultIdx] = useState<number>(0)
 
+  const pageTopRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const resultRef = useRef<HTMLDivElement>(null)
   const lastHandoffKeyRef = useRef<string | null>(null)
+  const inspectAbortRef = useRef<AbortController | null>(null)
+  const runAbortRef = useRef<AbortController | null>(null)
+  const reqSeqRef = useRef(0)
+
+  const hasModifiedGlobalSettings =
+    globalSettings.mode !== DEFAULT_SETTINGS.mode ||
+    globalSettings.targetW !== DEFAULT_SETTINGS.targetW ||
+    globalSettings.targetH !== DEFAULT_SETTINGS.targetH ||
+    globalSettings.deltaW !== DEFAULT_SETTINGS.deltaW ||
+    globalSettings.deltaH !== DEFAULT_SETTINGS.deltaH ||
+    globalSettings.anchor !== DEFAULT_SETTINGS.anchor ||
+    globalSettings.borderMode !== DEFAULT_SETTINGS.borderMode ||
+    globalSettings.borderWidthMm !== DEFAULT_SETTINGS.borderWidthMm ||
+    globalSettings.extendBackground !== DEFAULT_SETTINGS.extendBackground ||
+    globalSettings.stitchMarkEnabled !== DEFAULT_SETTINGS.stitchMarkEnabled ||
+    globalSettings.stitchMarkStyle !== DEFAULT_SETTINGS.stitchMarkStyle
+
+  const canReset = Boolean(
+    handoff ||
+      inspecting ||
+      inspectData ||
+      sourceSummary ||
+      Object.keys(itemOverrides).length > 0 ||
+      editScope !== "global" ||
+      running ||
+      result ||
+      hasModifiedGlobalSettings
+  )
+
+  useEffect(() => {
+    return () => {
+      reqSeqRef.current += 1
+      inspectAbortRef.current?.abort()
+      runAbortRef.current?.abort()
+    }
+  }, [])
+
+  function handleResetAll(options?: { scrollToTop?: boolean }) {
+    reqSeqRef.current += 1
+    inspectAbortRef.current?.abort()
+    inspectAbortRef.current = null
+    runAbortRef.current?.abort()
+    runAbortRef.current = null
+    lastHandoffKeyRef.current = null
+
+    if (handoff) {
+      onClearHandoff()
+    }
+    if (fileInputRef.current) {
+      fileInputRef.current.value = ""
+    }
+
+    setDragOver(false)
+    setInspecting(false)
+    setInspectData(null)
+    setSourceSummary("")
+    setSelectedIds({})
+    setFocusedId(null)
+    setEditScope("global")
+    setGlobalSettings({ ...DEFAULT_SETTINGS })
+    setItemOverrides({})
+    setRunning(false)
+    setResult(null)
+    setPreviewResultIdx(0)
+
+    toast.success("Ramka o'lchami tozalandi")
+
+    if (options?.scrollToTop) {
+      window.setTimeout(() => {
+        pageTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+      }, 50)
+    }
+  }
 
   const applyInspectPayload = useCallback(
     (data: ResizerInspectResponse, summaryLabel: string) => {
@@ -287,6 +361,10 @@ export function ResizerTab({
       filesToUpload: File[] | null,
       activeHandoff: ResizerHandoff | null
     ) => {
+      const seq = ++reqSeqRef.current
+      inspectAbortRef.current?.abort()
+      const controller = new AbortController()
+      inspectAbortRef.current = controller
       setInspecting(true)
       try {
         const fd = new FormData()
@@ -306,8 +384,10 @@ export function ResizerTab({
         const res = await apiFetch("/api/resizer/inspect", {
           method: "POST",
           body: fd,
+          signal: controller.signal,
         })
         const data: ResizerInspectResponse = await res.json()
+        if (reqSeqRef.current !== seq || controller.signal.aborted) return
         const label = activeHandoff
           ? activeHandoff.source_label || `${activeHandoff.filenames.length} ta fayl`
           : filesToUpload && filesToUpload.length === 1
@@ -319,9 +399,18 @@ export function ResizerTab({
           `${data.total_pages} ta sahifa yuklandi (${data.files_count} ta fayl)`
         )
       } catch (err) {
+        if (
+          reqSeqRef.current !== seq ||
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === "AbortError")
+        ) {
+          return
+        }
         toast.error(err instanceof Error ? err.message : "PDF tahlilida xatolik")
       } finally {
-        setInspecting(false)
+        if (reqSeqRef.current === seq) {
+          setInspecting(false)
+        }
       }
     },
     [applyInspectPayload]
@@ -527,11 +616,16 @@ export function ResizerTab({
 
     const globalBwNum = parseFloat(globalSettings.borderWidthMm)
 
+    const seq = ++reqSeqRef.current
+    runAbortRef.current?.abort()
+    const controller = new AbortController()
+    runAbortRef.current = controller
     setRunning(true)
     try {
       const res = await apiFetch("/api/resizer/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           source_job_id: inspectData.source_job_id,
           items: payloadItems,
@@ -564,6 +658,7 @@ export function ResizerTab({
         }),
       })
       const data: ResizerRunResponse = await res.json()
+      if (reqSeqRef.current !== seq || controller.signal.aborted) return
       setResult(data)
       setPreviewResultIdx(0)
       toast.success(
@@ -573,11 +668,20 @@ export function ResizerTab({
         resultRef.current?.scrollIntoView({ behavior: "smooth" })
       }, 120)
     } catch (err) {
+      if (
+        reqSeqRef.current !== seq ||
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === "AbortError")
+      ) {
+        return
+      }
       toast.error(
         err instanceof Error ? err.message : "Ramka o'lchamini o'zgartirishda xatolik"
       )
     } finally {
-      setRunning(false)
+      if (reqSeqRef.current === seq) {
+        setRunning(false)
+      }
     }
   }
 
@@ -634,19 +738,34 @@ export function ResizerTab({
   }, [focusedItem, focusedGeometry, focusedEffectiveSettings])
 
   return (
-    <div className="space-y-6">
+    <div ref={pageTopRef} className="space-y-6">
       {/* Header */}
-      <div>
-        <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
-          <Expand className="size-5 text-muted-foreground" />
-          Etiketka O'lchami va Tikish Joyi (Ramka O'lchami)
-        </h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Ajratilgan etiketka (masalan 30×120 mm) ning ichki kontentini 1:1
-          o'zgartirmasdan, faqat tashqi ramka chizig'i va sahifa o'lchamini 9
-          nuqtali anker bo'yicha kengaytirish (tikish joyi qo'shish) yoki
-          kichraytirish.
-        </p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
+            <Expand className="size-5 text-muted-foreground" />
+            Etiketka O'lchami va Tikish Joyi (Ramka O'lchami)
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Ajratilgan etiketka (masalan 30×120 mm) ning ichki kontentini 1:1
+            o'zgartirmasdan, faqat tashqi ramka chizig'i va sahifa o'lchamini 9
+            nuqtali anker bo'yicha kengaytirish (tikish joyi qo'shish) yoki
+            kichraytirish.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => handleResetAll()}
+            disabled={!canReset}
+            title="Yuklangan fayllar, barcha o'lcham/ramka sozlamalari va natijalarni tozalab, hammasini qaytadan boshlash"
+          >
+            <RotateCcw />
+            <span>Tozalash</span>
+          </Button>
+        </div>
       </div>
 
       {/* Active Handoff Banner */}
@@ -1818,6 +1937,17 @@ export function ResizerTab({
                   <span>ZIP yuklab olish</span>
                 </Button>
               )}
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => handleResetAll({ scrollToTop: true })}
+                title="Yuklangan fayllar, sozlamalar va natijalarni tozalab, qaytadan boshlash"
+              >
+                <RotateCcw />
+                <span>Qaytadan boshlash</span>
+              </Button>
             </CardAction>
           </CardHeader>
 

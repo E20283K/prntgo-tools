@@ -17,6 +17,7 @@ import {
   Loader2,
   Palette,
   Plus,
+  RotateCcw,
   RotateCw,
   Trash2,
   Upload,
@@ -154,6 +155,23 @@ function buildSequentialPairs(pages: FolderInspectPage[]): FoldPairItem[] {
   return pairs
 }
 
+const DEFAULT_FOLDER_SETTINGS = {
+  preset: "vertical-bottom-fold" as FoldPreset,
+  sewStartMm: "10",
+  sewEndMm: "10",
+  foldGapMm: "0",
+  endFoldAxis: "horizontal" as "horizontal" | "vertical",
+  frontRot: 0,
+  backRot: 180,
+  stripInnerBorders: true,
+  borderMode: "auto" as ResizerBorderMode,
+  borderWidthMm: "",
+  extendBackground: true,
+  foldMarkStyle: "dashed" as FoldMarkStyle,
+  sewMarkStyle: "none" as FoldMarkStyle,
+  previewMode: "unfolded" as "unfolded" | "folded-front" | "folded-back",
+}
+
 export function FolderTab({
   handoff,
   onClearHandoff,
@@ -164,7 +182,11 @@ export function FolderTab({
   onSendToColorStudio,
   onSendToProof,
 }: FolderTabProps) {
+  const pageTopRef = useRef<HTMLDivElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const inspectAbortRef = useRef<AbortController | null>(null)
+  const runAbortRef = useRef<AbortController | null>(null)
+  const reqSeqRef = useRef(0)
   const corel = useCorelSettings()
 
   const [inspectData, setInspectData] = useState<FolderInspectResponse | null>(
@@ -175,30 +197,131 @@ export function FolderTab({
   const [activePairUid, setActivePairUid] = useState<string | null>(null)
 
   // Fold settings
-  const [preset, setPreset] = useState<FoldPreset>("vertical-bottom-fold")
-  const [sewStartMm, setSewStartMm] = useState<string>("10")
-  const [sewEndMm, setSewEndMm] = useState<string>("10")
-  const [foldGapMm, setFoldGapMm] = useState<string>("0")
-  const [endFoldAxis, setEndFoldAxis] = useState<"horizontal" | "vertical">(
-    "horizontal"
+  const [preset, setPreset] = useState<FoldPreset>(
+    DEFAULT_FOLDER_SETTINGS.preset
   )
-  const [frontRot, setFrontRot] = useState<number>(0)
-  const [backRot, setBackRot] = useState<number>(180)
-  const [stripInnerBorders, setStripInnerBorders] = useState<boolean>(true)
-  const [borderMode, setBorderMode] = useState<ResizerBorderMode>("auto")
-  const [borderWidthMm, setBorderWidthMm] = useState<string>("")
-  const [extendBackground, setExtendBackground] = useState<boolean>(true)
-  const [foldMarkStyle, setFoldMarkStyle] = useState<FoldMarkStyle>("dashed")
-  const [sewMarkStyle, setSewMarkStyle] = useState<FoldMarkStyle>("none")
+  const [sewStartMm, setSewStartMm] = useState<string>(
+    DEFAULT_FOLDER_SETTINGS.sewStartMm
+  )
+  const [sewEndMm, setSewEndMm] = useState<string>(
+    DEFAULT_FOLDER_SETTINGS.sewEndMm
+  )
+  const [foldGapMm, setFoldGapMm] = useState<string>(
+    DEFAULT_FOLDER_SETTINGS.foldGapMm
+  )
+  const [endFoldAxis, setEndFoldAxis] = useState<"horizontal" | "vertical">(
+    DEFAULT_FOLDER_SETTINGS.endFoldAxis
+  )
+  const [frontRot, setFrontRot] = useState<number>(
+    DEFAULT_FOLDER_SETTINGS.frontRot
+  )
+  const [backRot, setBackRot] = useState<number>(
+    DEFAULT_FOLDER_SETTINGS.backRot
+  )
+  const [stripInnerBorders, setStripInnerBorders] = useState<boolean>(
+    DEFAULT_FOLDER_SETTINGS.stripInnerBorders
+  )
+  const [borderMode, setBorderMode] = useState<ResizerBorderMode>(
+    DEFAULT_FOLDER_SETTINGS.borderMode
+  )
+  const [borderWidthMm, setBorderWidthMm] = useState<string>(
+    DEFAULT_FOLDER_SETTINGS.borderWidthMm
+  )
+  const [extendBackground, setExtendBackground] = useState<boolean>(
+    DEFAULT_FOLDER_SETTINGS.extendBackground
+  )
+  const [foldMarkStyle, setFoldMarkStyle] = useState<FoldMarkStyle>(
+    DEFAULT_FOLDER_SETTINGS.foldMarkStyle
+  )
+  const [sewMarkStyle, setSewMarkStyle] = useState<FoldMarkStyle>(
+    DEFAULT_FOLDER_SETTINGS.sewMarkStyle
+  )
 
   // Interactive preview toggle: unfolded strip vs simulated folded front/back view
   const [previewMode, setPreviewMode] = useState<
     "unfolded" | "folded-front" | "folded-back"
-  >("unfolded")
+  >(DEFAULT_FOLDER_SETTINGS.previewMode)
 
   const [running, setRunning] = useState(false)
   const [result, setResult] = useState<FolderRunResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
+
+  const canReset = Boolean(
+    handoff ||
+      inspectData ||
+      inspectLoading ||
+      pairs.length > 0 ||
+      running ||
+      result ||
+      error ||
+      preset !== DEFAULT_FOLDER_SETTINGS.preset ||
+      sewStartMm !== DEFAULT_FOLDER_SETTINGS.sewStartMm ||
+      sewEndMm !== DEFAULT_FOLDER_SETTINGS.sewEndMm ||
+      foldGapMm !== DEFAULT_FOLDER_SETTINGS.foldGapMm ||
+      endFoldAxis !== DEFAULT_FOLDER_SETTINGS.endFoldAxis ||
+      frontRot !== DEFAULT_FOLDER_SETTINGS.frontRot ||
+      backRot !== DEFAULT_FOLDER_SETTINGS.backRot ||
+      stripInnerBorders !== DEFAULT_FOLDER_SETTINGS.stripInnerBorders ||
+      borderMode !== DEFAULT_FOLDER_SETTINGS.borderMode ||
+      borderWidthMm !== DEFAULT_FOLDER_SETTINGS.borderWidthMm ||
+      extendBackground !== DEFAULT_FOLDER_SETTINGS.extendBackground ||
+      foldMarkStyle !== DEFAULT_FOLDER_SETTINGS.foldMarkStyle ||
+      sewMarkStyle !== DEFAULT_FOLDER_SETTINGS.sewMarkStyle ||
+      previewMode !== DEFAULT_FOLDER_SETTINGS.previewMode
+  )
+
+  useEffect(() => {
+    return () => {
+      reqSeqRef.current += 1
+      inspectAbortRef.current?.abort()
+      runAbortRef.current?.abort()
+    }
+  }, [])
+
+  const handleResetAll = (options?: { scrollToTop?: boolean }) => {
+    reqSeqRef.current += 1
+    inspectAbortRef.current?.abort()
+    inspectAbortRef.current = null
+    runAbortRef.current?.abort()
+    runAbortRef.current = null
+
+    if (handoff) {
+      onClearHandoff()
+    }
+    if (fileInputRef.current) {
+      fileInputRef.current.value = ""
+    }
+
+    setInspectData(null)
+    setInspectLoading(false)
+    setPairs([])
+    setActivePairUid(null)
+    setPreset(DEFAULT_FOLDER_SETTINGS.preset)
+    setSewStartMm(DEFAULT_FOLDER_SETTINGS.sewStartMm)
+    setSewEndMm(DEFAULT_FOLDER_SETTINGS.sewEndMm)
+    setFoldGapMm(DEFAULT_FOLDER_SETTINGS.foldGapMm)
+    setEndFoldAxis(DEFAULT_FOLDER_SETTINGS.endFoldAxis)
+    setFrontRot(DEFAULT_FOLDER_SETTINGS.frontRot)
+    setBackRot(DEFAULT_FOLDER_SETTINGS.backRot)
+    setStripInnerBorders(DEFAULT_FOLDER_SETTINGS.stripInnerBorders)
+    setBorderMode(DEFAULT_FOLDER_SETTINGS.borderMode)
+    setBorderWidthMm(DEFAULT_FOLDER_SETTINGS.borderWidthMm)
+    setExtendBackground(DEFAULT_FOLDER_SETTINGS.extendBackground)
+    setFoldMarkStyle(DEFAULT_FOLDER_SETTINGS.foldMarkStyle)
+    setSewMarkStyle(DEFAULT_FOLDER_SETTINGS.sewMarkStyle)
+    setPreviewMode(DEFAULT_FOLDER_SETTINGS.previewMode)
+    setRunning(false)
+    setResult(null)
+    setError(null)
+
+    toast.success("Buklama etiketka tozalandi")
+
+    if (options?.scrollToTop) {
+      window.setTimeout(() => {
+        pageTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+      }, 50)
+    }
+  }
 
   const handlePresetChange = (next: FoldPreset) => {
     setPreset(next)
@@ -221,6 +344,11 @@ export function FolderTab({
 
   const runInspect = useCallback(
     async (opts: { files?: File[]; handoffData?: FolderHandoff }) => {
+      const seq = ++reqSeqRef.current
+      inspectAbortRef.current?.abort()
+      const controller = new AbortController()
+      inspectAbortRef.current = controller
+
       setInspectLoading(true)
       setError(null)
       setResult(null)
@@ -241,8 +369,10 @@ export function FolderTab({
           {
             method: "POST",
             body: fd,
+            signal: controller.signal,
           }
         )
+        if (reqSeqRef.current !== seq || controller.signal.aborted) return
         setInspectData(data)
         const initialPairs = buildSequentialPairs(data.pages)
         setPairs(initialPairs)
@@ -251,11 +381,20 @@ export function FolderTab({
           `${data.total_pages} ta sahifa yuklandi (${initialPairs.length} ta juft tuzildi)`
         )
       } catch (e) {
+        if (
+          reqSeqRef.current !== seq ||
+          controller.signal.aborted ||
+          (e instanceof DOMException && e.name === "AbortError")
+        ) {
+          return
+        }
         const msg = e instanceof Error ? e.message : "Faylni tekshirishda xato"
         setError(msg)
         toast.error(msg)
       } finally {
-        setInspectLoading(false)
+        if (reqSeqRef.current === seq) {
+          setInspectLoading(false)
+        }
       }
     },
     []
@@ -441,6 +580,10 @@ export function FolderTab({
 
   const handleRunFold = async () => {
     if (!inspectData || pairs.length === 0) return
+    const seq = ++reqSeqRef.current
+    runAbortRef.current?.abort()
+    const controller = new AbortController()
+    runAbortRef.current = controller
     setRunning(true)
     setError(null)
     try {
@@ -448,6 +591,7 @@ export function FolderTab({
       const res = await apiJson<FolderRunResponse>("/api/folder/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           source_job_id: inspectData.source_job_id,
           pairs: pairs.map((p) => ({
@@ -470,16 +614,26 @@ export function FolderTab({
           sew_mark_style: sewMarkStyle,
         }),
       })
+      if (reqSeqRef.current !== seq || controller.signal.aborted) return
       setResult(res)
       toast.success(
         `${res.items_count} ta buklama etiketka 100% vektor PDF qilib tayyorlandi!`
       )
     } catch (e) {
+      if (
+        reqSeqRef.current !== seq ||
+        controller.signal.aborted ||
+        (e instanceof DOMException && e.name === "AbortError")
+      ) {
+        return
+      }
       const msg = e instanceof Error ? e.message : "Buklama yaratishda xatolik"
       setError(msg)
       toast.error(msg)
     } finally {
-      setRunning(false)
+      if (reqSeqRef.current === seq) {
+        setRunning(false)
+      }
     }
   }
 
@@ -511,7 +665,7 @@ export function FolderTab({
   }, [extendBackground, activeFront, activeBack])
 
   return (
-    <div className="space-y-5">
+    <div ref={pageTopRef} className="space-y-5">
       {/* Header & Upload Bar */}
       <Card>
         <CardHeader className="pb-3">
@@ -556,6 +710,17 @@ export function FolderTab({
                   <Upload />
                 )}
                 <span>PDF fayl(lar) yuklash</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!canReset}
+                onClick={() => handleResetAll()}
+                title="Yuklangan fayllar, juftliklar, bukish sozlamalari va natijani tozalab, hammasini qaytadan boshlash"
+              >
+                <RotateCcw />
+                <span>Tozalash</span>
               </Button>
             </div>
           </div>
@@ -1598,6 +1763,16 @@ export function FolderTab({
                   <span>ZIP</span>
                 </Button>
               )}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => handleResetAll({ scrollToTop: true })}
+                title="Barcha fayllar, juftliklar va natijani tozalab, qaytadan boshlash"
+              >
+                <RotateCcw />
+                <span>Qaytadan boshlash</span>
+              </Button>
             </CardAction>
           </CardHeader>
 

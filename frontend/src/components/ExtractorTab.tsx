@@ -19,6 +19,7 @@ import {
   MousePointerClick,
   Palette,
   Plus,
+  RotateCcw,
   Ruler,
   Scissors,
   Search,
@@ -92,6 +93,17 @@ interface EditableCandidate extends ExtractorCandidate {
   selected: boolean
 }
 
+const DEFAULT_EXTRACTOR_SETTINGS = {
+  searchW: "",
+  searchH: "",
+  drawMode: false,
+  drawRole: "design" as "design" | "dieline",
+  removeBorder: false,
+  removeHole: false,
+  bleedMm: "0",
+  rotationDeg: "0",
+}
+
 export function ExtractorTab({
   handoff,
   onClearHandoff,
@@ -118,11 +130,19 @@ export function ExtractorTab({
   const [focusedId, setFocusedId] = useState<string | null>(null)
 
   // Dimension search & manual box tools
-  const [searchW, setSearchW] = useState("")
-  const [searchH, setSearchH] = useState("")
+  const [searchW, setSearchW] = useState<string>(
+    DEFAULT_EXTRACTOR_SETTINGS.searchW
+  )
+  const [searchH, setSearchH] = useState<string>(
+    DEFAULT_EXTRACTOR_SETTINGS.searchH
+  )
   const [searchingSize, setSearchingSize] = useState(false)
-  const [drawMode, setDrawMode] = useState(false)
-  const [drawRole, setDrawRole] = useState<"design" | "dieline">("design")
+  const [drawMode, setDrawMode] = useState<boolean>(
+    DEFAULT_EXTRACTOR_SETTINGS.drawMode
+  )
+  const [drawRole, setDrawRole] = useState<"design" | "dieline">(
+    DEFAULT_EXTRACTOR_SETTINGS.drawRole
+  )
   const [dragStartMm, setDragStartMm] = useState<[number, number] | null>(null)
   const [dragCurrMm, setDragCurrMm] = useState<[number, number] | null>(null)
   const [movingBox, setMovingBox] = useState<{
@@ -133,19 +153,108 @@ export function ExtractorTab({
   } | null>(null)
 
   // Global surgical extraction settings
-  const [removeBorder, setRemoveBorder] = useState(false)
-  const [removeHole, setRemoveHole] = useState(false)
-  const [bleedMm, setBleedMm] = useState("0")
-  const [rotationDeg, setRotationDeg] = useState("0")
+  const [removeBorder, setRemoveBorder] = useState<boolean>(
+    DEFAULT_EXTRACTOR_SETTINGS.removeBorder
+  )
+  const [removeHole, setRemoveHole] = useState<boolean>(
+    DEFAULT_EXTRACTOR_SETTINGS.removeHole
+  )
+  const [bleedMm, setBleedMm] = useState<string>(
+    DEFAULT_EXTRACTOR_SETTINGS.bleedMm
+  )
+  const [rotationDeg, setRotationDeg] = useState<string>(
+    DEFAULT_EXTRACTOR_SETTINGS.rotationDeg
+  )
 
   // Extraction result
   const [running, setRunning] = useState(false)
   const [result, setResult] = useState<ExtractorRunResponse | null>(null)
   const [previewItemIdx, setPreviewItemIdx] = useState<number>(0)
 
+  const pageTopRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const canvasOverlayRef = useRef<HTMLDivElement>(null)
   const resultRef = useRef<HTMLDivElement>(null)
+  const inspectAbortRef = useRef<AbortController | null>(null)
+  const searchAbortRef = useRef<AbortController | null>(null)
+  const runAbortRef = useRef<AbortController | null>(null)
+  const reqSeqRef = useRef(0)
+
+  const canReset = Boolean(
+    handoff ||
+      file ||
+      inspecting ||
+      inspectData ||
+      candidates.length > 0 ||
+      searchingSize ||
+      running ||
+      result ||
+      searchW !== DEFAULT_EXTRACTOR_SETTINGS.searchW ||
+      searchH !== DEFAULT_EXTRACTOR_SETTINGS.searchH ||
+      drawMode !== DEFAULT_EXTRACTOR_SETTINGS.drawMode ||
+      drawRole !== DEFAULT_EXTRACTOR_SETTINGS.drawRole ||
+      removeBorder !== DEFAULT_EXTRACTOR_SETTINGS.removeBorder ||
+      removeHole !== DEFAULT_EXTRACTOR_SETTINGS.removeHole ||
+      bleedMm !== DEFAULT_EXTRACTOR_SETTINGS.bleedMm ||
+      rotationDeg !== DEFAULT_EXTRACTOR_SETTINGS.rotationDeg
+  )
+
+  useEffect(() => {
+    return () => {
+      reqSeqRef.current += 1
+      inspectAbortRef.current?.abort()
+      searchAbortRef.current?.abort()
+      runAbortRef.current?.abort()
+    }
+  }, [])
+
+  function handleResetAll(options?: { scrollToTop?: boolean }) {
+    reqSeqRef.current += 1
+    inspectAbortRef.current?.abort()
+    inspectAbortRef.current = null
+    searchAbortRef.current?.abort()
+    searchAbortRef.current = null
+    runAbortRef.current?.abort()
+    runAbortRef.current = null
+
+    if (handoff) {
+      onClearHandoff?.()
+    }
+    if (fileInputRef.current) {
+      fileInputRef.current.value = ""
+    }
+
+    setFile(null)
+    setDragOver(false)
+    setInspecting(false)
+    setInspectData(null)
+    setActivePageIndex(0)
+    setCandidates([])
+    setFocusedId(null)
+    setSearchW(DEFAULT_EXTRACTOR_SETTINGS.searchW)
+    setSearchH(DEFAULT_EXTRACTOR_SETTINGS.searchH)
+    setSearchingSize(false)
+    setDrawMode(DEFAULT_EXTRACTOR_SETTINGS.drawMode)
+    setDrawRole(DEFAULT_EXTRACTOR_SETTINGS.drawRole)
+    setDragStartMm(null)
+    setDragCurrMm(null)
+    setMovingBox(null)
+    setRemoveBorder(DEFAULT_EXTRACTOR_SETTINGS.removeBorder)
+    setRemoveHole(DEFAULT_EXTRACTOR_SETTINGS.removeHole)
+    setBleedMm(DEFAULT_EXTRACTOR_SETTINGS.bleedMm)
+    setRotationDeg(DEFAULT_EXTRACTOR_SETTINGS.rotationDeg)
+    setRunning(false)
+    setResult(null)
+    setPreviewItemIdx(0)
+
+    toast.success("Dizayn ajratish tozalandi")
+
+    if (options?.scrollToTop) {
+      window.setTimeout(() => {
+        pageTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+      }, 50)
+    }
+  }
 
   const activePage: ExtractorPageMeta | null = useMemo(() => {
     if (!inspectData || !inspectData.pages.length) return null
@@ -182,6 +291,10 @@ export function ExtractorTab({
       } else {
         setFile(null)
       }
+      const seq = ++reqSeqRef.current
+      inspectAbortRef.current?.abort()
+      const controller = new AbortController()
+      inspectAbortRef.current = controller
       setInspecting(true)
       setResult(null)
       try {
@@ -198,8 +311,10 @@ export function ExtractorTab({
         const res = await apiFetch("/api/extractor/inspect", {
           method: "POST",
           body: fd,
+          signal: controller.signal,
         })
         const data: ExtractorInspectResponse = await res.json()
+        if (reqSeqRef.current !== seq || controller.signal.aborted) return
         setInspectData(data)
 
         const editable: EditableCandidate[] = data.candidates.map((c) => ({
@@ -227,9 +342,18 @@ export function ExtractorTab({
           `${data.page_count} sahifa tahlil qilindi: ${data.candidates.length} ta obyekt topildi`
         )
       } catch (err) {
+        if (
+          reqSeqRef.current !== seq ||
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === "AbortError")
+        ) {
+          return
+        }
         toast.error(err instanceof Error ? err.message : "Tahlil xatosi")
       } finally {
-        setInspecting(false)
+        if (reqSeqRef.current === seq) {
+          setInspecting(false)
+        }
       }
     },
     [onClearHandoff, searchH, searchW]
@@ -256,11 +380,16 @@ export function ExtractorTab({
       toast.error("Eni va bo'yini (mm) to'g'ri kiriting (masalan: 50 va 120).")
       return
     }
+    const seq = reqSeqRef.current
+    searchAbortRef.current?.abort()
+    const controller = new AbortController()
+    searchAbortRef.current = controller
     setSearchingSize(true)
     try {
       const res = await apiFetch("/api/extractor/search-size", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           source_job_id: inspectData.source_job_id,
           width_mm: w,
@@ -272,6 +401,7 @@ export function ExtractorTab({
         found_count: number
         candidates: ExtractorCandidate[]
       } = await res.json()
+      if (reqSeqRef.current !== seq || controller.signal.aborted) return
 
       if (data.found_count === 0) {
         toast.warning(
@@ -305,9 +435,18 @@ export function ExtractorTab({
       setActivePageIndex(firstPage)
       toast.success(`${w}×${h} mm o'lchamga mos ${data.found_count} ta obyekt topildi!`)
     } catch (err) {
+      if (
+        reqSeqRef.current !== seq ||
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === "AbortError")
+      ) {
+        return
+      }
       toast.error(err instanceof Error ? err.message : "Qidirishda xatolik")
     } finally {
-      setSearchingSize(false)
+      if (reqSeqRef.current === seq) {
+        setSearchingSize(false)
+      }
     }
   }
 
@@ -543,11 +682,16 @@ export function ExtractorTab({
       toast.error("Ajratib olish uchun kamida bitta dizayn yoki pichoqni belgilang.")
       return
     }
+    const seq = ++reqSeqRef.current
+    runAbortRef.current?.abort()
+    const controller = new AbortController()
+    runAbortRef.current = controller
     setRunning(true)
     try {
       const res = await apiFetch("/api/extractor/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           source_job_id: inspectData.source_job_id,
           items: selectedCandidates.map((c) => ({
@@ -564,6 +708,7 @@ export function ExtractorTab({
         }),
       })
       const data: ExtractorRunResponse = await res.json()
+      if (reqSeqRef.current !== seq || controller.signal.aborted) return
       setResult(data)
       setPreviewItemIdx(0)
       toast.success(
@@ -573,23 +718,47 @@ export function ExtractorTab({
         resultRef.current?.scrollIntoView({ behavior: "smooth" })
       }, 120)
     } catch (err) {
+      if (
+        reqSeqRef.current !== seq ||
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === "AbortError")
+      ) {
+        return
+      }
       toast.error(err instanceof Error ? err.message : "Ajratishda xatolik")
     } finally {
-      setRunning(false)
+      if (reqSeqRef.current === seq) {
+        setRunning(false)
+      }
     }
   }
 
   return (
-    <div className="space-y-6">
+    <div ref={pageTopRef} className="space-y-6">
       {/* Header */}
-      <div>
-        <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
-          <Scissors className="size-5 text-muted-foreground" />
-          Dizayn va Pichoq Ajratish (PDF Maket Extractor)
-        </h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Texnik pasport, brandbook yoki yig'ma PDF ichidan kerakli dizayn (birka, hangtag, etiketka) va pichoq (shtants) chizmasini avtomatik topish, alohida sahifalarga ajratish va montajga yuborish.
-        </p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
+            <Scissors className="size-5 text-muted-foreground" />
+            Dizayn va Pichoq Ajratish (PDF Maket Extractor)
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Texnik pasport, brandbook yoki yig'ma PDF ichidan kerakli dizayn (birka, hangtag, etiketka) va pichoq (shtants) chizmasini avtomatik topish, alohida sahifalarga ajratish va montajga yuborish.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => handleResetAll()}
+            disabled={!canReset}
+            title="Yuklangan PDF, belgilangan ramkalar, sozlamalar va natijalarni tozalab, hammasini qaytadan boshlash"
+          >
+            <RotateCcw />
+            <span>Tozalash</span>
+          </Button>
+        </div>
       </div>
 
       {handoff && (
@@ -681,6 +850,7 @@ export function ExtractorTab({
                 onChange={(e) => {
                   const f = e.target.files?.[0]
                   if (f) void handleUploadFile(f)
+                  e.target.value = ""
                 }}
               />
             </div>
@@ -1604,6 +1774,17 @@ export function ExtractorTab({
                   <span>ZIP yuklab olish</span>
                 </Button>
               )}
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => handleResetAll({ scrollToTop: true })}
+                title="Yuklangan PDF, belgilangan ramkalar va natijalarni tozalab, qaytadan boshlash"
+              >
+                <RotateCcw />
+                <span>Qaytadan boshlash</span>
+              </Button>
             </CardAction>
           </CardHeader>
 

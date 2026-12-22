@@ -10,6 +10,7 @@ import {
   Layers,
   LayoutGrid,
   Loader2,
+  RotateCcw,
   Sparkles,
   Upload,
   Wrench,
@@ -64,6 +65,24 @@ interface BleedTabProps {
   onSendToPdfPrep: (handoff: PdfPrepHandoff) => void
 }
 
+const DEFAULT_BLEED_SETTINGS = {
+  bleedMode: "edge_clamp" as BleedMode,
+  bleedAllMm: "2",
+  solidColorHex: "auto",
+  cutEnabled: true,
+  cutSpotName: "CutContour",
+  cutShape: "rect" as CutShape,
+  cornerRadiusMm: "0",
+  includeCutOnDesign: true,
+  exportSeparateDieline: true,
+  holeEnabled: false,
+  holeDiameterMm: "4",
+  holePosition: "top-center" as HolePosition,
+  holeOffsetMm: "7",
+  creaseEnabled: false,
+  creaseAxis: "horizontal" as "horizontal" | "vertical",
+}
+
 export function BleedTab({
   handoff,
   onClearHandoff,
@@ -71,7 +90,11 @@ export function BleedTab({
   onSendToProof,
   onSendToPdfPrep,
 }: BleedTabProps) {
+  const pageTopRef = useRef<HTMLDivElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const inspectAbortRef = useRef<AbortController | null>(null)
+  const runAbortRef = useRef<AbortController | null>(null)
+  const reqSeqRef = useRef(0)
   const corel = useCorelSettings()
 
   const [inspectData, setInspectData] = useState<BleedInspectResponse | null>(
@@ -81,37 +104,146 @@ export function BleedTab({
   const [focusedId, setFocusedId] = useState<string | null>(null)
 
   // Bleed settings
-  const [bleedMode, setBleedMode] = useState<BleedMode>("edge_clamp")
-  const [bleedAllMm, setBleedAllMm] = useState<string>("2")
-  const [solidColorHex, setSolidColorHex] = useState<string>("auto")
+  const [bleedMode, setBleedMode] = useState<BleedMode>(
+    DEFAULT_BLEED_SETTINGS.bleedMode
+  )
+  const [bleedAllMm, setBleedAllMm] = useState<string>(
+    DEFAULT_BLEED_SETTINGS.bleedAllMm
+  )
+  const [solidColorHex, setSolidColorHex] = useState<string>(
+    DEFAULT_BLEED_SETTINGS.solidColorHex
+  )
 
   // CutContour settings
-  const [cutEnabled, setCutEnabled] = useState<boolean>(true)
-  const [cutSpotName, setCutSpotName] = useState<string>("CutContour")
-  const [cutShape, setCutShape] = useState<CutShape>("rect")
-  const [cornerRadiusMm, setCornerRadiusMm] = useState<string>("0")
-  const [includeCutOnDesign, setIncludeCutOnDesign] = useState<boolean>(true)
-  const [exportSeparateDieline, setExportSeparateDieline] =
-    useState<boolean>(true)
+  const [cutEnabled, setCutEnabled] = useState<boolean>(
+    DEFAULT_BLEED_SETTINGS.cutEnabled
+  )
+  const [cutSpotName, setCutSpotName] = useState<string>(
+    DEFAULT_BLEED_SETTINGS.cutSpotName
+  )
+  const [cutShape, setCutShape] = useState<CutShape>(
+    DEFAULT_BLEED_SETTINGS.cutShape
+  )
+  const [cornerRadiusMm, setCornerRadiusMm] = useState<string>(
+    DEFAULT_BLEED_SETTINGS.cornerRadiusMm
+  )
+  const [includeCutOnDesign, setIncludeCutOnDesign] = useState<boolean>(
+    DEFAULT_BLEED_SETTINGS.includeCutOnDesign
+  )
+  const [exportSeparateDieline, setExportSeparateDieline] = useState<boolean>(
+    DEFAULT_BLEED_SETTINGS.exportSeparateDieline
+  )
 
   // Hangtag hole settings
-  const [holeEnabled, setHoleEnabled] = useState<boolean>(false)
-  const [holeDiameterMm, setHoleDiameterMm] = useState<string>("4")
-  const [holePosition, setHolePosition] = useState<HolePosition>("top-center")
-  const [holeOffsetMm, setHoleOffsetMm] = useState<string>("7")
+  const [holeEnabled, setHoleEnabled] = useState<boolean>(
+    DEFAULT_BLEED_SETTINGS.holeEnabled
+  )
+  const [holeDiameterMm, setHoleDiameterMm] = useState<string>(
+    DEFAULT_BLEED_SETTINGS.holeDiameterMm
+  )
+  const [holePosition, setHolePosition] = useState<HolePosition>(
+    DEFAULT_BLEED_SETTINGS.holePosition
+  )
+  const [holeOffsetMm, setHoleOffsetMm] = useState<string>(
+    DEFAULT_BLEED_SETTINGS.holeOffsetMm
+  )
 
   // Crease / Bigovka settings
-  const [creaseEnabled, setCreaseEnabled] = useState<boolean>(false)
+  const [creaseEnabled, setCreaseEnabled] = useState<boolean>(
+    DEFAULT_BLEED_SETTINGS.creaseEnabled
+  )
   const [creaseAxis, setCreaseAxis] = useState<"horizontal" | "vertical">(
-    "horizontal"
+    DEFAULT_BLEED_SETTINGS.creaseAxis
   )
 
   const [running, setRunning] = useState(false)
   const [result, setResult] = useState<BleedRunResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  const canReset = Boolean(
+    handoff ||
+      inspectData ||
+      loading ||
+      running ||
+      result ||
+      error ||
+      bleedMode !== DEFAULT_BLEED_SETTINGS.bleedMode ||
+      bleedAllMm !== DEFAULT_BLEED_SETTINGS.bleedAllMm ||
+      solidColorHex !== DEFAULT_BLEED_SETTINGS.solidColorHex ||
+      cutEnabled !== DEFAULT_BLEED_SETTINGS.cutEnabled ||
+      cutSpotName !== DEFAULT_BLEED_SETTINGS.cutSpotName ||
+      cutShape !== DEFAULT_BLEED_SETTINGS.cutShape ||
+      cornerRadiusMm !== DEFAULT_BLEED_SETTINGS.cornerRadiusMm ||
+      includeCutOnDesign !== DEFAULT_BLEED_SETTINGS.includeCutOnDesign ||
+      exportSeparateDieline !== DEFAULT_BLEED_SETTINGS.exportSeparateDieline ||
+      holeEnabled !== DEFAULT_BLEED_SETTINGS.holeEnabled ||
+      holeDiameterMm !== DEFAULT_BLEED_SETTINGS.holeDiameterMm ||
+      holePosition !== DEFAULT_BLEED_SETTINGS.holePosition ||
+      holeOffsetMm !== DEFAULT_BLEED_SETTINGS.holeOffsetMm ||
+      creaseEnabled !== DEFAULT_BLEED_SETTINGS.creaseEnabled ||
+      creaseAxis !== DEFAULT_BLEED_SETTINGS.creaseAxis
+  )
+
+  useEffect(() => {
+    return () => {
+      reqSeqRef.current += 1
+      inspectAbortRef.current?.abort()
+      runAbortRef.current?.abort()
+    }
+  }, [])
+
+  const handleResetAll = (options?: { scrollToTop?: boolean }) => {
+    reqSeqRef.current += 1
+    inspectAbortRef.current?.abort()
+    inspectAbortRef.current = null
+    runAbortRef.current?.abort()
+    runAbortRef.current = null
+
+    if (handoff) {
+      onClearHandoff()
+    }
+    if (fileInputRef.current) {
+      fileInputRef.current.value = ""
+    }
+
+    setInspectData(null)
+    setLoading(false)
+    setFocusedId(null)
+    setBleedMode(DEFAULT_BLEED_SETTINGS.bleedMode)
+    setBleedAllMm(DEFAULT_BLEED_SETTINGS.bleedAllMm)
+    setSolidColorHex(DEFAULT_BLEED_SETTINGS.solidColorHex)
+    setCutEnabled(DEFAULT_BLEED_SETTINGS.cutEnabled)
+    setCutSpotName(DEFAULT_BLEED_SETTINGS.cutSpotName)
+    setCutShape(DEFAULT_BLEED_SETTINGS.cutShape)
+    setCornerRadiusMm(DEFAULT_BLEED_SETTINGS.cornerRadiusMm)
+    setIncludeCutOnDesign(DEFAULT_BLEED_SETTINGS.includeCutOnDesign)
+    setExportSeparateDieline(DEFAULT_BLEED_SETTINGS.exportSeparateDieline)
+    setHoleEnabled(DEFAULT_BLEED_SETTINGS.holeEnabled)
+    setHoleDiameterMm(DEFAULT_BLEED_SETTINGS.holeDiameterMm)
+    setHolePosition(DEFAULT_BLEED_SETTINGS.holePosition)
+    setHoleOffsetMm(DEFAULT_BLEED_SETTINGS.holeOffsetMm)
+    setCreaseEnabled(DEFAULT_BLEED_SETTINGS.creaseEnabled)
+    setCreaseAxis(DEFAULT_BLEED_SETTINGS.creaseAxis)
+    setRunning(false)
+    setResult(null)
+    setError(null)
+
+    toast.success("Bleed & Pichoq tozalandi")
+
+    if (options?.scrollToTop) {
+      window.setTimeout(() => {
+        pageTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+      }, 50)
+    }
+  }
+
   const runInspect = useCallback(
     async (opts: { files?: File[]; handoffData?: BleedDielineHandoff }) => {
+      const seq = ++reqSeqRef.current
+      inspectAbortRef.current?.abort()
+      const controller = new AbortController()
+      inspectAbortRef.current = controller
+
       setLoading(true)
       setError(null)
       setResult(null)
@@ -129,17 +261,27 @@ export function BleedTab({
         }
         const data = await apiJson<BleedInspectResponse>(
           "/api/bleed-dieline/inspect",
-          { method: "POST", body: fd }
+          { method: "POST", body: fd, signal: controller.signal }
         )
+        if (reqSeqRef.current !== seq || controller.signal.aborted) return
         setInspectData(data)
         setFocusedId(data.items[0]?.id ?? null)
         toast.success(`${data.total_pages} ta sahifa yuklandi`)
       } catch (e) {
+        if (
+          reqSeqRef.current !== seq ||
+          controller.signal.aborted ||
+          (e instanceof DOMException && e.name === "AbortError")
+        ) {
+          return
+        }
         const msg = e instanceof Error ? e.message : "PDF tahlilida xatolik"
         setError(msg)
         toast.error(msg)
       } finally {
-        setLoading(false)
+        if (reqSeqRef.current === seq) {
+          setLoading(false)
+        }
       }
     },
     []
@@ -229,12 +371,17 @@ export function BleedTab({
 
   const handleRun = async () => {
     if (!inspectData) return
+    const seq = ++reqSeqRef.current
+    runAbortRef.current?.abort()
+    const controller = new AbortController()
+    runAbortRef.current = controller
     setRunning(true)
     setError(null)
     try {
       const res = await apiJson<BleedRunResponse>("/api/bleed-dieline/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           source_job_id: inspectData.source_job_id,
           bleed_mode: bleedMode,
@@ -257,21 +404,31 @@ export function BleedTab({
           crease_axis: creaseAxis,
         }),
       })
+      if (reqSeqRef.current !== seq || controller.signal.aborted) return
       setResult(res)
       toast.success(
         `${res.items_count} ta dizayn tayyor${res.dieline_files.length > 0 ? " + alohida Pichoq (Dieline) PDF!" : "!"}`
       )
     } catch (e) {
+      if (
+        reqSeqRef.current !== seq ||
+        controller.signal.aborted ||
+        (e instanceof DOMException && e.name === "AbortError")
+      ) {
+        return
+      }
       const msg = e instanceof Error ? e.message : "Bleed yaratishda xatolik"
       setError(msg)
       toast.error(msg)
     } finally {
-      setRunning(false)
+      if (reqSeqRef.current === seq) {
+        setRunning(false)
+      }
     }
   }
 
   return (
-    <div className="space-y-5">
+    <div ref={pageTopRef} className="space-y-5">
       <Card>
         <CardHeader className="pb-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -289,7 +446,7 @@ export function BleedTab({
                 <code>dieline.pdf</code> yaratadi.
               </CardDescription>
             </div>
-            <div>
+            <div className="flex flex-wrap items-center gap-2">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -313,6 +470,17 @@ export function BleedTab({
               >
                 {loading ? <Loader2 className="animate-spin" /> : <Upload />}
                 <span>PDF yuklash</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!canReset}
+                onClick={() => handleResetAll()}
+                title="Yuklangan fayllar, bleed/pichoq sozlamalari va natijani tozalab, hammasini qaytadan boshlash"
+              >
+                <RotateCcw />
+                <span>Tozalash</span>
               </Button>
             </div>
           </div>
@@ -982,6 +1150,16 @@ export function BleedTab({
                   <span>ZIP</span>
                 </Button>
               )}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => handleResetAll({ scrollToTop: true })}
+                title="Yuklangan fayllar, sozlamalar va natijani tozalab, qaytadan boshlash"
+              >
+                <RotateCcw />
+                <span>Qaytadan boshlash</span>
+              </Button>
             </CardAction>
           </CardHeader>
 

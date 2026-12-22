@@ -8,6 +8,7 @@ import {
   Link2,
   Loader2,
   Play,
+  RotateCcw,
   ScanSearch,
   SlidersHorizontal,
   Wrench,
@@ -84,6 +85,26 @@ const PRINT_STRATEGY_LABELS: Record<string, string> = {
   single: "1 ta formaga majburlash",
 }
 
+const DEFAULT_SETTINGS = {
+  sheetW: "500",
+  sheetH: "350",
+  trimW: "",
+  trimH: "",
+  mode: "single",
+  qty: "1000",
+  orderNo: "№1001",
+  jobName: "",
+  innerBleed: "1.5",
+  outerBleed: "3.0",
+  gutter: "3.0",
+  gripper: "15.0",
+  style: "offset_standard",
+  strategy: "smart",
+  quantitiesCsv: "",
+  waste: "0",
+  separateFiles: false,
+} as const
+
 export function PrintImpTab({
   ready,
   handoff,
@@ -97,25 +118,29 @@ export function PrintImpTab({
   const [backFile, setBackFile] = useState<File | null>(null)
   const [dielineFile, setDielineFile] = useState<File | null>(null)
 
-  const [sheetW, setSheetW] = useState("500")
-  const [sheetH, setSheetH] = useState("350")
-  const [trimW, setTrimW] = useState("")
-  const [trimH, setTrimH] = useState("")
+  const [sheetW, setSheetW] = useState<string>(DEFAULT_SETTINGS.sheetW)
+  const [sheetH, setSheetH] = useState<string>(DEFAULT_SETTINGS.sheetH)
+  const [trimW, setTrimW] = useState<string>(DEFAULT_SETTINGS.trimW)
+  const [trimH, setTrimH] = useState<string>(DEFAULT_SETTINGS.trimH)
 
-  const [mode, setMode] = useState("single")
-  const [qty, setQty] = useState("1000")
-  const [orderNo, setOrderNo] = useState("№1001")
-  const [jobName, setJobName] = useState("")
+  const [mode, setMode] = useState<string>(DEFAULT_SETTINGS.mode)
+  const [qty, setQty] = useState<string>(DEFAULT_SETTINGS.qty)
+  const [orderNo, setOrderNo] = useState<string>(DEFAULT_SETTINGS.orderNo)
+  const [jobName, setJobName] = useState<string>(DEFAULT_SETTINGS.jobName)
 
-  const [innerBleed, setInnerBleed] = useState("1.5")
-  const [outerBleed, setOuterBleed] = useState("3.0")
-  const [gutter, setGutter] = useState("3.0")
-  const [gripper, setGripper] = useState("15.0")
-  const [style, setStyle] = useState("offset_standard")
-  const [strategy, setStrategy] = useState("smart")
-  const [quantitiesCsv, setQuantitiesCsv] = useState("")
-  const [waste, setWaste] = useState("0")
-  const [separateFiles, setSeparateFiles] = useState(false)
+  const [innerBleed, setInnerBleed] = useState<string>(DEFAULT_SETTINGS.innerBleed)
+  const [outerBleed, setOuterBleed] = useState<string>(DEFAULT_SETTINGS.outerBleed)
+  const [gutter, setGutter] = useState<string>(DEFAULT_SETTINGS.gutter)
+  const [gripper, setGripper] = useState<string>(DEFAULT_SETTINGS.gripper)
+  const [style, setStyle] = useState<string>(DEFAULT_SETTINGS.style)
+  const [strategy, setStrategy] = useState<string>(DEFAULT_SETTINGS.strategy)
+  const [quantitiesCsv, setQuantitiesCsv] = useState<string>(
+    DEFAULT_SETTINGS.quantitiesCsv
+  )
+  const [waste, setWaste] = useState<string>(DEFAULT_SETTINGS.waste)
+  const [separateFiles, setSeparateFiles] = useState<boolean>(
+    DEFAULT_SETTINGS.separateFiles
+  )
 
   const [preflightLoading, setPreflightLoading] = useState(false)
   const [preflight, setPreflight] = useState<PrintPreflightResponse | null>(
@@ -124,8 +149,48 @@ export function PrintImpTab({
 
   const [running, setRunning] = useState(false)
   const [result, setResult] = useState<PrintRunResponse | null>(null)
+  const pageTopRef = useRef<HTMLDivElement>(null)
+  const frontInputRef = useRef<HTMLInputElement>(null)
+  const backInputRef = useRef<HTMLInputElement>(null)
+  const dielineInputRef = useRef<HTMLInputElement>(null)
   const resultCardRef = useRef<HTMLDivElement>(null)
   const preflightReqIdRef = useRef(0)
+  const preflightAbortRef = useRef<AbortController | null>(null)
+  const runReqIdRef = useRef(0)
+  const runAbortRef = useRef<AbortController | null>(null)
+
+  const defaultPresetKey = Object.keys(presets)[0] ?? ""
+  const hasModifiedSettings =
+    (defaultPresetKey !== "" && selectedPresetKey !== defaultPresetKey) ||
+    sheetW !== DEFAULT_SETTINGS.sheetW ||
+    sheetH !== DEFAULT_SETTINGS.sheetH ||
+    trimW !== DEFAULT_SETTINGS.trimW ||
+    trimH !== DEFAULT_SETTINGS.trimH ||
+    mode !== DEFAULT_SETTINGS.mode ||
+    qty !== DEFAULT_SETTINGS.qty ||
+    orderNo !== DEFAULT_SETTINGS.orderNo ||
+    jobName !== DEFAULT_SETTINGS.jobName ||
+    innerBleed !== DEFAULT_SETTINGS.innerBleed ||
+    outerBleed !== DEFAULT_SETTINGS.outerBleed ||
+    gutter !== DEFAULT_SETTINGS.gutter ||
+    gripper !== DEFAULT_SETTINGS.gripper ||
+    style !== DEFAULT_SETTINGS.style ||
+    strategy !== DEFAULT_SETTINGS.strategy ||
+    quantitiesCsv !== DEFAULT_SETTINGS.quantitiesCsv ||
+    waste !== DEFAULT_SETTINGS.waste ||
+    separateFiles !== DEFAULT_SETTINGS.separateFiles
+
+  const canReset = Boolean(
+    handoff ||
+      frontFiles.length > 0 ||
+      backFile ||
+      dielineFile ||
+      preflight ||
+      preflightLoading ||
+      running ||
+      result ||
+      hasModifiedSettings
+  )
 
   const loadPresets = useCallback(async () => {
     try {
@@ -146,6 +211,67 @@ export function PrintImpTab({
       void loadPresets()
     }
   }, [ready, loadPresets])
+
+  useEffect(() => {
+    return () => {
+      preflightReqIdRef.current += 1
+      preflightAbortRef.current?.abort()
+      runReqIdRef.current += 1
+      runAbortRef.current?.abort()
+    }
+  }, [])
+
+  function handleResetAll(options?: { scrollToTop?: boolean }) {
+    preflightReqIdRef.current += 1
+    preflightAbortRef.current?.abort()
+    preflightAbortRef.current = null
+    runReqIdRef.current += 1
+    runAbortRef.current?.abort()
+    runAbortRef.current = null
+
+    if (handoff) {
+      onClearHandoff?.()
+    }
+    if (frontInputRef.current) frontInputRef.current.value = ""
+    if (backInputRef.current) backInputRef.current.value = ""
+    if (dielineInputRef.current) dielineInputRef.current.value = ""
+
+    setSelectedPresetKey(Object.keys(presets)[0] ?? "")
+    setFrontFiles([])
+    setBackFile(null)
+    setDielineFile(null)
+
+    setSheetW(DEFAULT_SETTINGS.sheetW)
+    setSheetH(DEFAULT_SETTINGS.sheetH)
+    setTrimW(DEFAULT_SETTINGS.trimW)
+    setTrimH(DEFAULT_SETTINGS.trimH)
+    setMode(DEFAULT_SETTINGS.mode)
+    setQty(DEFAULT_SETTINGS.qty)
+    setOrderNo(DEFAULT_SETTINGS.orderNo)
+    setJobName(DEFAULT_SETTINGS.jobName)
+    setInnerBleed(DEFAULT_SETTINGS.innerBleed)
+    setOuterBleed(DEFAULT_SETTINGS.outerBleed)
+    setGutter(DEFAULT_SETTINGS.gutter)
+    setGripper(DEFAULT_SETTINGS.gripper)
+    setStyle(DEFAULT_SETTINGS.style)
+    setStrategy(DEFAULT_SETTINGS.strategy)
+    setQuantitiesCsv(DEFAULT_SETTINGS.quantitiesCsv)
+    setWaste(DEFAULT_SETTINGS.waste)
+    setSeparateFiles(DEFAULT_SETTINGS.separateFiles)
+
+    setPreflightLoading(false)
+    setPreflight(null)
+    setRunning(false)
+    setResult(null)
+
+    toast.success("Varaq montaji tozalandi")
+
+    if (options?.scrollToTop) {
+      window.setTimeout(() => {
+        pageTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+      }, 50)
+    }
+  }
 
   function applyPreset(key: string, p: PrintPreset) {
     setSelectedPresetKey(key)
@@ -171,6 +297,9 @@ export function PrintImpTab({
       return
     }
     const reqId = ++preflightReqIdRef.current
+    preflightAbortRef.current?.abort()
+    const controller = new AbortController()
+    preflightAbortRef.current = controller
     setPreflightLoading(true)
     try {
       const fd = new FormData()
@@ -190,9 +319,10 @@ export function PrintImpTab({
       const res = await apiFetch("/api/print-imp/preflight", {
         method: "POST",
         body: fd,
+        signal: controller.signal,
       })
       const data: PrintPreflightResponse = await res.json()
-      if (reqId !== preflightReqIdRef.current) return
+      if (reqId !== preflightReqIdRef.current || controller.signal.aborted) return
       setPreflight(data)
 
       const shouldFillTrim =
@@ -210,7 +340,13 @@ export function PrintImpTab({
         toast.success("Preflight tahlili yakunlandi")
       }
     } catch (err) {
-      if (reqId !== preflightReqIdRef.current) return
+      if (
+        reqId !== preflightReqIdRef.current ||
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === "AbortError")
+      ) {
+        return
+      }
       if (!options?.silent) {
         toast.error(err instanceof Error ? err.message : "Preflight xatosi")
       }
@@ -223,6 +359,8 @@ export function PrintImpTab({
 
   useEffect(() => {
     if (handoff) {
+      if (frontInputRef.current) frontInputRef.current.value = ""
+      if (dielineInputRef.current) dielineInputRef.current.value = ""
       setFrontFiles([])
       setDielineFile(null)
       if (handoff.trim_w_mm && handoff.trim_h_mm) {
@@ -259,6 +397,10 @@ export function PrintImpTab({
       toast.error("Avval Oldi PDF faylni tanlang.")
       return
     }
+    const seq = ++runReqIdRef.current
+    runAbortRef.current?.abort()
+    const controller = new AbortController()
+    runAbortRef.current = controller
     setRunning(true)
     try {
       const selectedPreset = presets[selectedPresetKey]
@@ -302,31 +444,56 @@ export function PrintImpTab({
       const res = await apiFetch("/api/print-imp/run", {
         method: "POST",
         body: fd,
+        signal: controller.signal,
       })
       const data: PrintRunResponse = await res.json()
+      if (runReqIdRef.current !== seq || controller.signal.aborted) return
       setResult(data)
       toast.success("Varaq montaji muvaffaqiyatli yakunlandi")
       window.setTimeout(() => {
         resultCardRef.current?.scrollIntoView({ behavior: "smooth" })
       }, 100)
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Montaj xatosi")
+      if (
+        runReqIdRef.current === seq &&
+        !controller.signal.aborted &&
+        !(err instanceof DOMException && err.name === "AbortError")
+      ) {
+        toast.error(err instanceof Error ? err.message : "Montaj xatosi")
+      }
     } finally {
-      setRunning(false)
+      if (runReqIdRef.current === seq) {
+        setRunning(false)
+      }
     }
   }
 
   return (
-    <div className="space-y-6">
+    <div ref={pageTopRef} className="space-y-6">
       {/* Page Header */}
-      <div>
-        <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
-          <LayoutGrid className="size-5 text-muted-foreground" />
-          Varaq Montaji va Preflight
-        </h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Vizitka, flayer, qadoqlash (pichoqli) va ko'p dizaynli to'plamlar uchun 100% vektorli varaq montaji.
-        </p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
+            <LayoutGrid className="size-5 text-muted-foreground" />
+            Varaq Montaji va Preflight
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Vizitka, flayer, qadoqlash (pichoqli) va ko'p dizaynli to'plamlar uchun 100% vektorli varaq montaji.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => handleResetAll()}
+            disabled={!canReset}
+            title="Yuklangan fayllar, sozlamalar, preflight va natijalarni tozalab, hammasini qaytadan boshlash"
+          >
+            <RotateCcw />
+            <span>Tozalash</span>
+          </Button>
+        </div>
       </div>
 
       {handoff && (
@@ -392,6 +559,7 @@ export function PrintImpTab({
             <div className="space-y-2">
               <Label htmlFor="printFrontFiles">Oldi (Front) PDF(lar) *</Label>
               <Input
+                ref={frontInputRef}
                 id="printFrontFiles"
                 type="file"
                 accept=".pdf"
@@ -417,6 +585,7 @@ export function PrintImpTab({
                 Orqa (Back) PDF (ixtiyoriy)
               </Label>
               <Input
+                ref={backInputRef}
                 id="printBackFile"
                 type="file"
                 accept=".pdf"
@@ -428,6 +597,7 @@ export function PrintImpTab({
                 Pichoq (Dieline) PDF (ixtiyoriy)
               </Label>
               <Input
+                ref={dielineInputRef}
                 id="printDielineFile"
                 type="file"
                 accept=".pdf"
@@ -816,23 +986,35 @@ export function PrintImpTab({
               <CheckCircle2 className="size-4 text-emerald-600" />
               Varaq Montaji Tayyor
             </CardTitle>
-            {result.zip_file && (
-              <CardAction>
+            <CardAction>
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
+                  type="button"
+                  variant="outline"
                   size="sm"
-                  nativeButton={false}
-                  render={
-                    <a
-                      href={jobFileUrl(result.job_id, result.zip_file)}
-                      download={result.zip_file}
-                    />
-                  }
+                  onClick={() => handleResetAll({ scrollToTop: true })}
+                  title="Barcha fayllar, sozlamalar va natijalarni tozalab, qaytadan boshlash"
                 >
-                  <Archive />
-                  <span>ZIP yuklab olish</span>
+                  <RotateCcw />
+                  <span>Qaytadan boshlash</span>
                 </Button>
-              </CardAction>
-            )}
+                {result.zip_file && (
+                  <Button
+                    size="sm"
+                    nativeButton={false}
+                    render={
+                      <a
+                        href={jobFileUrl(result.job_id, result.zip_file)}
+                        download={result.zip_file}
+                      />
+                    }
+                  >
+                    <Archive />
+                    <span>ZIP yuklab olish</span>
+                  </Button>
+                )}
+              </div>
+            </CardAction>
           </CardHeader>
           <CardContent className="space-y-4">
             <Alert>

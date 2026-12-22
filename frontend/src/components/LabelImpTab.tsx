@@ -88,6 +88,25 @@ const ROTATION_MODE_LABELS: Record<string, string> = {
   "270": "270° (Soatga qarshi)",
 }
 
+const DEFAULT_SETTINGS = {
+  customGear: "",
+  customCopies: "",
+  rotationMode: "auto",
+  colorMode: "side_by_side",
+  combineGear: true,
+  separateByFile: false,
+  separateColors: true,
+  removeBorder: true,
+  regmark: true,
+  gapMm: "5.0",
+  maxWidthMm: "0",
+  regStroke: "0.2",
+  regTick: "0.7",
+  regWidthMm: "",
+  exportSvg: false,
+  exportEps: false,
+} as const
+
 export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
   const corel = useCorelSettings()
   const [files, setFiles] = useState<File[]>([])
@@ -97,23 +116,39 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
   const [excludedIndices, setExcludedIndices] = useState<number[]>([])
   const [showExcluded, setShowExcluded] = useState<boolean>(false)
 
-  const [customGear, setCustomGear] = useState("")
-  const [customCopies, setCustomCopies] = useState("")
-  const [rotationMode, setRotationMode] = useState("auto")
-  const [colorMode, setColorMode] = useState("side_by_side")
-  const [combineGear, setCombineGear] = useState(true)
-  const [separateByFile, setSeparateByFile] = useState(false)
-  const [separateColors, setSeparateColors] = useState(true)
-  const [removeBorder, setRemoveBorder] = useState(true)
-  const [regmark, setRegmark] = useState(true)
+  const [customGear, setCustomGear] = useState<string>(DEFAULT_SETTINGS.customGear)
+  const [customCopies, setCustomCopies] = useState<string>(
+    DEFAULT_SETTINGS.customCopies
+  )
+  const [rotationMode, setRotationMode] = useState<string>(
+    DEFAULT_SETTINGS.rotationMode
+  )
+  const [colorMode, setColorMode] = useState<string>(DEFAULT_SETTINGS.colorMode)
+  const [combineGear, setCombineGear] = useState<boolean>(
+    DEFAULT_SETTINGS.combineGear
+  )
+  const [separateByFile, setSeparateByFile] = useState<boolean>(
+    DEFAULT_SETTINGS.separateByFile
+  )
+  const [separateColors, setSeparateColors] = useState<boolean>(
+    DEFAULT_SETTINGS.separateColors
+  )
+  const [removeBorder, setRemoveBorder] = useState<boolean>(
+    DEFAULT_SETTINGS.removeBorder
+  )
+  const [regmark, setRegmark] = useState<boolean>(DEFAULT_SETTINGS.regmark)
 
-  const [gapMm, setGapMm] = useState("5.0")
-  const [maxWidthMm, setMaxWidthMm] = useState("0")
-  const [regStroke, setRegStroke] = useState("0.2")
-  const [regTick, setRegTick] = useState("0.7")
-  const [regWidthMm, setRegWidthMm] = useState("")
-  const [exportSvg, setExportSvg] = useState(false)
-  const [exportEps, setExportEps] = useState(false)
+  const [gapMm, setGapMm] = useState<string>(DEFAULT_SETTINGS.gapMm)
+  const [maxWidthMm, setMaxWidthMm] = useState<string>(
+    DEFAULT_SETTINGS.maxWidthMm
+  )
+  const [regStroke, setRegStroke] = useState<string>(DEFAULT_SETTINGS.regStroke)
+  const [regTick, setRegTick] = useState<string>(DEFAULT_SETTINGS.regTick)
+  const [regWidthMm, setRegWidthMm] = useState<string>(
+    DEFAULT_SETTINGS.regWidthMm
+  )
+  const [exportSvg, setExportSvg] = useState<boolean>(DEFAULT_SETTINGS.exportSvg)
+  const [exportEps, setExportEps] = useState<boolean>(DEFAULT_SETTINGS.exportEps)
 
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [previewPages, setPreviewPages] = useState<number>(1)
@@ -130,13 +165,46 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
   } | null>(null)
   const [result, setResult] = useState<LabelRunResponse | null>(null)
 
+  const pageTopRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const resultCardRef = useRef<HTMLDivElement>(null)
   const previewUrlRef = useRef<string | null>(null)
+  const inspectAbortRef = useRef<AbortController | null>(null)
   const previewAbortRef = useRef<AbortController | null>(null)
+  const runAbortRef = useRef<AbortController | null>(null)
   const runSeqRef = useRef(0)
 
   const hasSource = Boolean(handoff || files.length > 0)
+
+  const hasModifiedSettings =
+    customGear !== DEFAULT_SETTINGS.customGear ||
+    customCopies !== DEFAULT_SETTINGS.customCopies ||
+    rotationMode !== DEFAULT_SETTINGS.rotationMode ||
+    colorMode !== DEFAULT_SETTINGS.colorMode ||
+    combineGear !== DEFAULT_SETTINGS.combineGear ||
+    separateByFile !== DEFAULT_SETTINGS.separateByFile ||
+    separateColors !== DEFAULT_SETTINGS.separateColors ||
+    removeBorder !== DEFAULT_SETTINGS.removeBorder ||
+    regmark !== DEFAULT_SETTINGS.regmark ||
+    gapMm !== DEFAULT_SETTINGS.gapMm ||
+    maxWidthMm !== DEFAULT_SETTINGS.maxWidthMm ||
+    regStroke !== DEFAULT_SETTINGS.regStroke ||
+    regTick !== DEFAULT_SETTINGS.regTick ||
+    regWidthMm !== DEFAULT_SETTINGS.regWidthMm ||
+    exportSvg !== DEFAULT_SETTINGS.exportSvg ||
+    exportEps !== DEFAULT_SETTINGS.exportEps
+
+  const canReset = Boolean(
+    hasSource ||
+      inspected.length > 0 ||
+      excludedIndices.length > 0 ||
+      previewUrl ||
+      previewError ||
+      previewLoading ||
+      running ||
+      result ||
+      hasModifiedSettings
+  )
 
   const excludedSet = useMemo(() => new Set(excludedIndices), [excludedIndices])
   const activeItems = useMemo(
@@ -156,20 +224,29 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
 
   const clearPreview = useCallback(() => {
     previewAbortRef.current?.abort()
+    previewAbortRef.current = null
     if (previewUrlRef.current) {
       URL.revokeObjectURL(previewUrlRef.current)
       previewUrlRef.current = null
     }
     setPreviewUrl(null)
     setPreviewPages(1)
+    setPreviewLoading(false)
     setPreviewError(null)
   }, [])
 
   const inspectSource = useCallback(async () => {
     if (!handoff && files.length === 0) {
+      inspectAbortRef.current?.abort()
+      inspectAbortRef.current = null
       setInspected([])
       return
     }
+
+    inspectAbortRef.current?.abort()
+    const controller = new AbortController()
+    inspectAbortRef.current = controller
+
     const fd = new FormData()
     if (handoff) {
       fd.append("from_job_id", handoff.job_id)
@@ -188,13 +265,21 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
       const res = await apiFetch("/api/label-imp/inspect", {
         method: "POST",
         body: fd,
+        signal: controller.signal,
       })
       const data: LabelInspectResponse = await res.json()
+      if (controller.signal.aborted) return
       setInspected(data.designs)
       setSelectedDesignIndex((prev) =>
         data.designs.length === 0 ? 0 : Math.min(prev, data.designs.length - 1)
       )
     } catch (err) {
+      if (
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === "AbortError")
+      ) {
+        return
+      }
       toast.error(err instanceof Error ? err.message : "Tekshirishda xatolik")
     }
   }, [handoff, files, rotationMode, customGear, customCopies])
@@ -303,6 +388,8 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
 
   useEffect(() => {
     if (!hasSource) {
+      inspectAbortRef.current?.abort()
+      inspectAbortRef.current = null
       setInspected([])
       setSelectedDesignIndex(0)
       setExcludedIndices([])
@@ -329,10 +416,64 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
   useEffect(() => {
     return () => {
       runSeqRef.current += 1
+      runAbortRef.current?.abort()
+      inspectAbortRef.current?.abort()
       previewAbortRef.current?.abort()
       if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
     }
   }, [])
+
+  function handleResetAll(options?: { scrollToTop?: boolean }) {
+    runSeqRef.current += 1
+    runAbortRef.current?.abort()
+    runAbortRef.current = null
+    inspectAbortRef.current?.abort()
+    inspectAbortRef.current = null
+    clearPreview()
+
+    if (handoff) {
+      onClearHandoff()
+    }
+    if (fileInputRef.current) {
+      fileInputRef.current.value = ""
+    }
+
+    setFiles([])
+    setDragOver(false)
+    setInspected([])
+    setSelectedDesignIndex(0)
+    setExcludedIndices([])
+    setShowExcluded(false)
+
+    setCustomGear(DEFAULT_SETTINGS.customGear)
+    setCustomCopies(DEFAULT_SETTINGS.customCopies)
+    setRotationMode(DEFAULT_SETTINGS.rotationMode)
+    setColorMode(DEFAULT_SETTINGS.colorMode)
+    setCombineGear(DEFAULT_SETTINGS.combineGear)
+    setSeparateByFile(DEFAULT_SETTINGS.separateByFile)
+    setSeparateColors(DEFAULT_SETTINGS.separateColors)
+    setRemoveBorder(DEFAULT_SETTINGS.removeBorder)
+    setRegmark(DEFAULT_SETTINGS.regmark)
+    setGapMm(DEFAULT_SETTINGS.gapMm)
+    setMaxWidthMm(DEFAULT_SETTINGS.maxWidthMm)
+    setRegStroke(DEFAULT_SETTINGS.regStroke)
+    setRegTick(DEFAULT_SETTINGS.regTick)
+    setRegWidthMm(DEFAULT_SETTINGS.regWidthMm)
+    setExportSvg(DEFAULT_SETTINGS.exportSvg)
+    setExportEps(DEFAULT_SETTINGS.exportEps)
+
+    setRunning(false)
+    setRunProgress(null)
+    setResult(null)
+
+    toast.success("Val montaji tozalandi")
+
+    if (options?.scrollToTop) {
+      window.setTimeout(() => {
+        pageTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+      }, 50)
+    }
+  }
 
   function handleSelectFiles(incoming: File[]) {
     const pdfs = incoming.filter((f) => f.name.toLowerCase().endsWith(".pdf"))
@@ -387,6 +528,10 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
 
   async function handleRun() {
     const seq = ++runSeqRef.current
+    runAbortRef.current?.abort()
+    const controller = new AbortController()
+    runAbortRef.current = controller
+
     setRunning(true)
     setRunProgress({
       current: 0,
@@ -435,28 +580,31 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
       const startRes = await apiFetch("/api/label-imp/run/start", {
         method: "POST",
         body: fd,
+        signal: controller.signal,
       })
       const { run_id } = (await startRes.json()) as { run_id: string }
 
       let pollErrors = 0
       while (runSeqRef.current === seq) {
         await new Promise((r) => window.setTimeout(r, 350))
-        if (runSeqRef.current !== seq) return
+        if (runSeqRef.current !== seq || controller.signal.aborted) return
 
         let statusData: LabelRunStatusResponse
         try {
           const pollRes = await apiFetch(
-            `/api/label-imp/runs/${encodeURIComponent(run_id)}`
+            `/api/label-imp/runs/${encodeURIComponent(run_id)}`,
+            { signal: controller.signal }
           )
           statusData = (await pollRes.json()) as LabelRunStatusResponse
           pollErrors = 0
         } catch (pollErr) {
+          if (controller.signal.aborted || runSeqRef.current !== seq) return
           pollErrors += 1
           if (pollErrors >= 5) throw pollErr
           continue
         }
 
-        if (runSeqRef.current !== seq) return
+        if (runSeqRef.current !== seq || controller.signal.aborted) return
 
         setRunProgress({
           current: statusData.current,
@@ -479,7 +627,11 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
         }
       }
     } catch (err) {
-      if (runSeqRef.current === seq) {
+      if (
+        runSeqRef.current === seq &&
+        !controller.signal.aborted &&
+        !(err instanceof DOMException && err.name === "AbortError")
+      ) {
         toast.error(err instanceof Error ? err.message : "Montaj xatosi")
       }
     } finally {
@@ -491,16 +643,31 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
   }
 
   return (
-    <div className="space-y-6">
+    <div ref={pageTopRef} className="space-y-6">
       {/* Page Header */}
-      <div>
-        <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
-          <Cylinder className="size-5 text-muted-foreground" />
-          Stiker Val Montaji
-        </h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Neylon/Satin stikerlarni yoki Sela A4 varag'ini avtomatik ajratish, rangga bo'lish va mos Valga joylashtirish.
-        </p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
+            <Cylinder className="size-5 text-muted-foreground" />
+            Stiker Val Montaji
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Neylon/Satin stikerlarni yoki Sela A4 varag'ini avtomatik ajratish, rangga bo'lish va mos Valga joylashtirish.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => handleResetAll()}
+            disabled={!canReset}
+            title="Yuklangan fayllar, sozlamalar, oldindan ko'rish va natijalarni tozalab, hammasini qaytadan boshlash"
+          >
+            <RotateCcw />
+            <span>Tozalash</span>
+          </Button>
+        </div>
       </div>
 
       {/* Handoff Banner */}
@@ -586,9 +753,10 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
                 accept=".pdf"
                 multiple
                 className="hidden"
-                onChange={(e) =>
+                onChange={(e) => {
                   handleSelectFiles(Array.from(e.target.files ?? []))
-                }
+                  e.target.value = ""
+                }}
               />
             </div>
 
@@ -1164,23 +1332,35 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
               <CheckCircle2 className="size-4 text-emerald-600" />
               Montaj Natijasi
             </CardTitle>
-            {result.zip_file && (
-              <CardAction>
+            <CardAction>
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
+                  type="button"
+                  variant="outline"
                   size="sm"
-                  nativeButton={false}
-                  render={
-                    <a
-                      href={jobFileUrl(result.job_id, result.zip_file)}
-                      download={result.zip_file}
-                    />
-                  }
+                  onClick={() => handleResetAll({ scrollToTop: true })}
+                  title="Barcha fayllar, sozlamalar va natijalarni tozalab, qaytadan boshlash"
                 >
-                  <Archive />
-                  <span>Barchasini ZIP yuklab olish</span>
+                  <RotateCcw />
+                  <span>Qaytadan boshlash</span>
                 </Button>
-              </CardAction>
-            )}
+                {result.zip_file && (
+                  <Button
+                    size="sm"
+                    nativeButton={false}
+                    render={
+                      <a
+                        href={jobFileUrl(result.job_id, result.zip_file)}
+                        download={result.zip_file}
+                      />
+                    }
+                  >
+                    <Archive />
+                    <span>Barchasini ZIP yuklab olish</span>
+                  </Button>
+                )}
+              </div>
+            </CardAction>
           </CardHeader>
           <CardContent className="space-y-4">
             <CorelExportBar

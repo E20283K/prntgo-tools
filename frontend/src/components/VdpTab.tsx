@@ -23,6 +23,7 @@ import {
   Palette,
   Plus,
   QrCode,
+  RotateCcw,
   Sparkles,
   Trash2,
   Type,
@@ -101,6 +102,15 @@ const DEFAULT_ROWS: Record<string, string>[] = [
   { SIZE: "XL", ART: "ART-001", EAN13: "4620544686988", QTY: "1" },
 ]
 
+const DEFAULT_VDP_SETTINGS = {
+  drawMode: false,
+  drawType: "text" as VdpFieldType,
+  outputMode: "unique" as "unique" | "repeat_by_qty",
+  qtyColumn: "QTY",
+  nameColumn: "SIZE",
+  convertToCurves: false,
+}
+
 function makeDefaultField(
   id: string,
   fieldType: VdpFieldType,
@@ -160,9 +170,14 @@ export function VdpTab({
   onSendToBleed,
   onSendToProof,
 }: VdpTabProps) {
+  const pageTopRef = useRef<HTMLDivElement | null>(null)
   const pdfInputRef = useRef<HTMLInputElement | null>(null)
   const dataInputRef = useRef<HTMLInputElement | null>(null)
   const fontInputRef = useRef<HTMLInputElement | null>(null)
+  const inspectAbortRef = useRef<AbortController | null>(null)
+  const previewAbortRef = useRef<AbortController | null>(null)
+  const runAbortRef = useRef<AbortController | null>(null)
+  const reqSeqRef = useRef(0)
   const corel = useCorelSettings()
 
   const [template, setTemplate] = useState<VdpInspectTemplateResponse | null>(
@@ -174,12 +189,16 @@ export function VdpTab({
   // Fields & Canvas Editor state
   const [fields, setFields] = useState<VdpFieldSpec[]>([])
   const [selectedFieldId, setSelectedFieldId] = useState<string | null>(null)
-  const [drawMode, setDrawMode] = useState<boolean>(false)
-  const [drawType, setDrawType] = useState<VdpFieldType>("text")
+  const [drawMode, setDrawMode] = useState<boolean>(DEFAULT_VDP_SETTINGS.drawMode)
+  const [drawType, setDrawType] = useState<VdpFieldType>(
+    DEFAULT_VDP_SETTINGS.drawType
+  )
 
   // Tabular Data state
-  const [columns, setColumns] = useState<string[]>(DEFAULT_COLUMNS)
-  const [rows, setRows] = useState<Record<string, string>[]>(DEFAULT_ROWS)
+  const [columns, setColumns] = useState<string[]>(() => [...DEFAULT_COLUMNS])
+  const [rows, setRows] = useState<Record<string, string>[]>(() =>
+    DEFAULT_ROWS.map((r) => ({ ...r }))
+  )
   const [activeRowIdx, setActiveRowIdx] = useState<number>(0)
 
   // Live Server Preview
@@ -188,18 +207,115 @@ export function VdpTab({
 
   // Run options
   const [outputMode, setOutputMode] = useState<"unique" | "repeat_by_qty">(
-    "unique"
+    DEFAULT_VDP_SETTINGS.outputMode
   )
-  const [qtyColumn, setQtyColumn] = useState<string>("QTY")
-  const [nameColumn, setNameColumn] = useState<string>("SIZE")
-  const [convertToCurves, setConvertToCurves] = useState<boolean>(false)
+  const [qtyColumn, setQtyColumn] = useState<string>(
+    DEFAULT_VDP_SETTINGS.qtyColumn
+  )
+  const [nameColumn, setNameColumn] = useState<string>(
+    DEFAULT_VDP_SETTINGS.nameColumn
+  )
+  const [convertToCurves, setConvertToCurves] = useState<boolean>(
+    DEFAULT_VDP_SETTINGS.convertToCurves
+  )
 
   const [running, setRunning] = useState(false)
   const [result, setResult] = useState<VdpRunResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  const hasTableChanges = useMemo(() => {
+    if (
+      columns.length !== DEFAULT_COLUMNS.length ||
+      columns.some((c, i) => c !== DEFAULT_COLUMNS[i])
+    ) {
+      return true
+    }
+    if (rows.length !== DEFAULT_ROWS.length) return true
+    return rows.some((r, i) =>
+      DEFAULT_COLUMNS.some((c) => (r[c] ?? "") !== (DEFAULT_ROWS[i][c] ?? ""))
+    )
+  }, [columns, rows])
+
+  const canReset = Boolean(
+    handoff ||
+      template ||
+      tplLoading ||
+      fields.length > 0 ||
+      drawMode !== DEFAULT_VDP_SETTINGS.drawMode ||
+      drawType !== DEFAULT_VDP_SETTINGS.drawType ||
+      hasTableChanges ||
+      serverPreviewUrl ||
+      previewLoading ||
+      outputMode !== DEFAULT_VDP_SETTINGS.outputMode ||
+      qtyColumn !== DEFAULT_VDP_SETTINGS.qtyColumn ||
+      nameColumn !== DEFAULT_VDP_SETTINGS.nameColumn ||
+      convertToCurves !== DEFAULT_VDP_SETTINGS.convertToCurves ||
+      running ||
+      result ||
+      error
+  )
+
+  useEffect(() => {
+    return () => {
+      reqSeqRef.current += 1
+      inspectAbortRef.current?.abort()
+      previewAbortRef.current?.abort()
+      runAbortRef.current?.abort()
+    }
+  }, [])
+
+  const handleResetAll = (options?: { scrollToTop?: boolean }) => {
+    reqSeqRef.current += 1
+    inspectAbortRef.current?.abort()
+    inspectAbortRef.current = null
+    previewAbortRef.current?.abort()
+    previewAbortRef.current = null
+    runAbortRef.current?.abort()
+    runAbortRef.current = null
+
+    if (handoff) {
+      onClearHandoff()
+    }
+    if (pdfInputRef.current) pdfInputRef.current.value = ""
+    if (dataInputRef.current) dataInputRef.current.value = ""
+    if (fontInputRef.current) fontInputRef.current.value = ""
+
+    setTemplate(null)
+    setTplLoading(false)
+    setFonts([])
+    setFields([])
+    setSelectedFieldId(null)
+    setDrawMode(DEFAULT_VDP_SETTINGS.drawMode)
+    setDrawType(DEFAULT_VDP_SETTINGS.drawType)
+    setColumns([...DEFAULT_COLUMNS])
+    setRows(DEFAULT_ROWS.map((r) => ({ ...r })))
+    setActiveRowIdx(0)
+    setServerPreviewUrl(null)
+    setPreviewLoading(false)
+    setOutputMode(DEFAULT_VDP_SETTINGS.outputMode)
+    setQtyColumn(DEFAULT_VDP_SETTINGS.qtyColumn)
+    setNameColumn(DEFAULT_VDP_SETTINGS.nameColumn)
+    setConvertToCurves(DEFAULT_VDP_SETTINGS.convertToCurves)
+    setRunning(false)
+    setResult(null)
+    setError(null)
+
+    toast.success("VDP utiliti tozalandi")
+
+    if (options?.scrollToTop) {
+      window.setTimeout(() => {
+        pageTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+      }, 50)
+    }
+  }
+
   const inspectTemplate = useCallback(
     async (opts: { file?: File; handoffData?: VdpHandoff }) => {
+      const seq = ++reqSeqRef.current
+      inspectAbortRef.current?.abort()
+      const controller = new AbortController()
+      inspectAbortRef.current = controller
+
       setTplLoading(true)
       setError(null)
       setResult(null)
@@ -214,8 +330,9 @@ export function VdpTab({
         }
         const data = await apiJson<VdpInspectTemplateResponse>(
           "/api/vdp/inspect-template",
-          { method: "POST", body: fd }
+          { method: "POST", body: fd, signal: controller.signal }
         )
+        if (reqSeqRef.current !== seq || controller.signal.aborted) return
         setTemplate(data)
         setFonts(data.fonts)
         setFields(data.detected_fields)
@@ -243,11 +360,20 @@ export function VdpTab({
           )
         }
       } catch (e) {
+        if (
+          reqSeqRef.current !== seq ||
+          controller.signal.aborted ||
+          (e instanceof DOMException && e.name === "AbortError")
+        ) {
+          return
+        }
         const msg = e instanceof Error ? e.message : "Shablon yuklashda xatolik"
         setError(msg)
         toast.error(msg)
       } finally {
-        setTplLoading(false)
+        if (reqSeqRef.current === seq) {
+          setTplLoading(false)
+        }
       }
     },
     []
@@ -369,11 +495,16 @@ export function VdpTab({
       toast.error("Avval kamida bitta maydon belgilang")
       return
     }
+    const seq = reqSeqRef.current
+    previewAbortRef.current?.abort()
+    const controller = new AbortController()
+    previewAbortRef.current = controller
     setPreviewLoading(true)
     try {
       const res = await apiJson<VdpPreviewRowResponse>("/api/vdp/preview-row", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           source_job_id: template.source_job_id,
           fields,
@@ -381,6 +512,7 @@ export function VdpTab({
           row_index: activeRowIdx,
         }),
       })
+      if (reqSeqRef.current !== seq || controller.signal.aborted) return
       setServerPreviewUrl(res.preview_data_url)
       if (res.warnings.length > 0) {
         toast.warning(res.warnings[0])
@@ -388,20 +520,34 @@ export function VdpTab({
         toast.success(`${activeRowIdx + 1}-qator haqiqiy PDF ko'rinishi yuklandi`)
       }
     } catch (e) {
+      if (
+        reqSeqRef.current !== seq ||
+        controller.signal.aborted ||
+        (e instanceof DOMException && e.name === "AbortError")
+      ) {
+        return
+      }
       toast.error(e instanceof Error ? e.message : "Preview xatoligi")
     } finally {
-      setPreviewLoading(false)
+      if (reqSeqRef.current === seq) {
+        setPreviewLoading(false)
+      }
     }
   }
 
   const handleRunVdp = async () => {
     if (!template || fields.length === 0 || rows.length === 0) return
+    const seq = ++reqSeqRef.current
+    runAbortRef.current?.abort()
+    const controller = new AbortController()
+    runAbortRef.current = controller
     setRunning(true)
     setError(null)
     try {
       const res = await apiJson<VdpRunResponse>("/api/vdp/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           source_job_id: template.source_job_id,
           fields,
@@ -412,21 +558,31 @@ export function VdpTab({
           convert_to_curves: convertToCurves,
         }),
       })
+      if (reqSeqRef.current !== seq || controller.signal.aborted) return
       setResult(res)
       toast.success(
         `${res.rows_count} ta qator (${res.total_pages} bet) 100% vektor PDF generatsiya qilindi!`
       )
     } catch (e) {
+      if (
+        reqSeqRef.current !== seq ||
+        controller.signal.aborted ||
+        (e instanceof DOMException && e.name === "AbortError")
+      ) {
+        return
+      }
       const msg = e instanceof Error ? e.message : "VDP generatsiyasida xatolik"
       setError(msg)
       toast.error(msg)
     } finally {
-      setRunning(false)
+      if (reqSeqRef.current === seq) {
+        setRunning(false)
+      }
     }
   }
 
   return (
-    <div className="space-y-5">
+    <div ref={pageTopRef} className="space-y-5">
       {/* Header & Template Upload */}
       <Card>
         <CardHeader className="pb-3">
@@ -473,6 +629,17 @@ export function VdpTab({
                   <Upload />
                 )}
                 <span>Shablon PDF yuklash</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!canReset}
+                onClick={() => handleResetAll()}
+                title="Shablon, maydonlar, jadval, sozlamalar va natijani tozalab, hammasini qaytadan boshlash"
+              >
+                <RotateCcw />
+                <span>Tozalash</span>
               </Button>
             </div>
           </div>
@@ -1525,6 +1692,16 @@ export function VdpTab({
                   <span>ZIP</span>
                 </Button>
               )}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => handleResetAll({ scrollToTop: true })}
+                title="Shablon, maydonlar, jadval va natijani tozalab, qaytadan boshlash"
+              >
+                <RotateCcw />
+                <span>Qaytadan boshlash</span>
+              </Button>
             </CardAction>
           </CardHeader>
 

@@ -21,6 +21,7 @@ import {
   LayoutGrid,
   Loader2,
   Palette,
+  RotateCcw,
   RotateCw,
   Scissors,
   ShieldCheck,
@@ -108,6 +109,18 @@ interface EditablePageCard {
   copies: number
 }
 
+const DEFAULT_PDF_PREP_SETTINGS = {
+  outputMode: "merged" as "merged" | "split" | "both",
+  convertToCurves: true,
+  colorMode: "keep" as "keep" | "cmyk" | "grayscale",
+  preserveSpotColors: true,
+  forcePureBlackK100: true,
+  blackOverprint: false,
+  fixHairlines: true,
+  minLineMm: "0.15",
+  stripRedundantClips: true,
+}
+
 export function PdfPrepTab({
   handoff,
   onClearHandoff,
@@ -121,7 +134,12 @@ export function PdfPrepTab({
   onSendToLabelImp,
   onSendToPrintImp,
 }: PdfPrepTabProps) {
+  const pageTopRef = useRef<HTMLDivElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const inspectAbortRef = useRef<AbortController | null>(null)
+  const orgAbortRef = useRef<AbortController | null>(null)
+  const fixAbortRef = useRef<AbortController | null>(null)
+  const reqSeqRef = useRef(0)
   const corel = useCorelSettings()
 
   const [mode, setMode] = useState<"organize" | "fix">("organize")
@@ -134,7 +152,7 @@ export function PdfPrepTab({
   // 1B: Organize state
   const [cards, setCards] = useState<EditablePageCard[]>([])
   const [outputMode, setOutputMode] = useState<"merged" | "split" | "both">(
-    "merged"
+    DEFAULT_PDF_PREP_SETTINGS.outputMode
   )
   const [orgRunning, setOrgRunning] = useState(false)
   const [orgResult, setOrgResult] = useState<PdfPrepOrganizeResponse | null>(
@@ -142,21 +160,113 @@ export function PdfPrepTab({
   )
 
   // 1C: Fix state
-  const [convertToCurves, setConvertToCurves] = useState<boolean>(true)
-  const [colorMode, setColorMode] = useState<"keep" | "cmyk" | "grayscale">(
-    "keep"
+  const [convertToCurves, setConvertToCurves] = useState<boolean>(
+    DEFAULT_PDF_PREP_SETTINGS.convertToCurves
   )
-  const [preserveSpotColors, setPreserveSpotColors] = useState<boolean>(true)
-  const [forcePureBlackK100, setForcePureBlackK100] = useState<boolean>(true)
-  const [blackOverprint, setBlackOverprint] = useState<boolean>(false)
-  const [fixHairlines, setFixHairlines] = useState<boolean>(true)
-  const [minLineMm, setMinLineMm] = useState<string>("0.15")
-  const [stripRedundantClips, setStripRedundantClips] = useState<boolean>(true)
+  const [colorMode, setColorMode] = useState<"keep" | "cmyk" | "grayscale">(
+    DEFAULT_PDF_PREP_SETTINGS.colorMode
+  )
+  const [preserveSpotColors, setPreserveSpotColors] = useState<boolean>(
+    DEFAULT_PDF_PREP_SETTINGS.preserveSpotColors
+  )
+  const [forcePureBlackK100, setForcePureBlackK100] = useState<boolean>(
+    DEFAULT_PDF_PREP_SETTINGS.forcePureBlackK100
+  )
+  const [blackOverprint, setBlackOverprint] = useState<boolean>(
+    DEFAULT_PDF_PREP_SETTINGS.blackOverprint
+  )
+  const [fixHairlines, setFixHairlines] = useState<boolean>(
+    DEFAULT_PDF_PREP_SETTINGS.fixHairlines
+  )
+  const [minLineMm, setMinLineMm] = useState<string>(
+    DEFAULT_PDF_PREP_SETTINGS.minLineMm
+  )
+  const [stripRedundantClips, setStripRedundantClips] = useState<boolean>(
+    DEFAULT_PDF_PREP_SETTINGS.stripRedundantClips
+  )
   const [fixRunning, setFixRunning] = useState(false)
   const [fixResult, setFixResult] = useState<PdfPrepFixResponse | null>(null)
 
+  const canReset = Boolean(
+    handoff ||
+      inspectData ||
+      inspectLoading ||
+      error ||
+      cards.length > 0 ||
+      orgRunning ||
+      orgResult ||
+      fixRunning ||
+      fixResult ||
+      outputMode !== DEFAULT_PDF_PREP_SETTINGS.outputMode ||
+      convertToCurves !== DEFAULT_PDF_PREP_SETTINGS.convertToCurves ||
+      colorMode !== DEFAULT_PDF_PREP_SETTINGS.colorMode ||
+      preserveSpotColors !== DEFAULT_PDF_PREP_SETTINGS.preserveSpotColors ||
+      forcePureBlackK100 !== DEFAULT_PDF_PREP_SETTINGS.forcePureBlackK100 ||
+      blackOverprint !== DEFAULT_PDF_PREP_SETTINGS.blackOverprint ||
+      fixHairlines !== DEFAULT_PDF_PREP_SETTINGS.fixHairlines ||
+      minLineMm !== DEFAULT_PDF_PREP_SETTINGS.minLineMm ||
+      stripRedundantClips !== DEFAULT_PDF_PREP_SETTINGS.stripRedundantClips
+  )
+
+  useEffect(() => {
+    return () => {
+      reqSeqRef.current += 1
+      inspectAbortRef.current?.abort()
+      orgAbortRef.current?.abort()
+      fixAbortRef.current?.abort()
+    }
+  }, [])
+
+  const handleResetAll = (options?: { scrollToTop?: boolean }) => {
+    reqSeqRef.current += 1
+    inspectAbortRef.current?.abort()
+    inspectAbortRef.current = null
+    orgAbortRef.current?.abort()
+    orgAbortRef.current = null
+    fixAbortRef.current?.abort()
+    fixAbortRef.current = null
+
+    if (handoff) {
+      onClearHandoff()
+    }
+    if (fileInputRef.current) {
+      fileInputRef.current.value = ""
+    }
+
+    setInspectData(null)
+    setInspectLoading(false)
+    setError(null)
+    setCards([])
+    setOutputMode(DEFAULT_PDF_PREP_SETTINGS.outputMode)
+    setOrgRunning(false)
+    setOrgResult(null)
+    setConvertToCurves(DEFAULT_PDF_PREP_SETTINGS.convertToCurves)
+    setColorMode(DEFAULT_PDF_PREP_SETTINGS.colorMode)
+    setPreserveSpotColors(DEFAULT_PDF_PREP_SETTINGS.preserveSpotColors)
+    setForcePureBlackK100(DEFAULT_PDF_PREP_SETTINGS.forcePureBlackK100)
+    setBlackOverprint(DEFAULT_PDF_PREP_SETTINGS.blackOverprint)
+    setFixHairlines(DEFAULT_PDF_PREP_SETTINGS.fixHairlines)
+    setMinLineMm(DEFAULT_PDF_PREP_SETTINGS.minLineMm)
+    setStripRedundantClips(DEFAULT_PDF_PREP_SETTINGS.stripRedundantClips)
+    setFixRunning(false)
+    setFixResult(null)
+
+    toast.success("PDF ustasi tozalandi")
+
+    if (options?.scrollToTop) {
+      window.setTimeout(() => {
+        pageTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+      }, 50)
+    }
+  }
+
   const runInspect = useCallback(
     async (opts: { files?: File[]; handoffData?: PdfPrepHandoff }) => {
+      const seq = ++reqSeqRef.current
+      inspectAbortRef.current?.abort()
+      const controller = new AbortController()
+      inspectAbortRef.current = controller
+
       setInspectLoading(true)
       setError(null)
       setOrgResult(null)
@@ -178,8 +288,9 @@ export function PdfPrepTab({
         }
         const data = await apiJson<PdfPrepInspectResponse>(
           "/api/pdf-prep/inspect",
-          { method: "POST", body: fd }
+          { method: "POST", body: fd, signal: controller.signal }
         )
+        if (reqSeqRef.current !== seq || controller.signal.aborted) return
         setInspectData(data)
         setCards(
           data.pages.map((pg, idx) => ({
@@ -198,11 +309,20 @@ export function PdfPrepTab({
           `${data.files_count} ta fayl (${data.total_pages} bet) tahlil qilindi`
         )
       } catch (e) {
+        if (
+          reqSeqRef.current !== seq ||
+          controller.signal.aborted ||
+          (e instanceof DOMException && e.name === "AbortError")
+        ) {
+          return
+        }
         const msg = e instanceof Error ? e.message : "PDF tahlilida xatolik"
         setError(msg)
         toast.error(msg)
       } finally {
-        setInspectLoading(false)
+        if (reqSeqRef.current === seq) {
+          setInspectLoading(false)
+        }
       }
     },
     []
@@ -270,6 +390,10 @@ export function PdfPrepTab({
 
   const handleRunOrganize = async () => {
     if (!inspectData || cards.length === 0) return
+    const seq = ++reqSeqRef.current
+    orgAbortRef.current?.abort()
+    const controller = new AbortController()
+    orgAbortRef.current = controller
     setOrgRunning(true)
     setError(null)
     try {
@@ -278,6 +402,7 @@ export function PdfPrepTab({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
           body: JSON.stringify({
             source_job_id: inspectData.source_job_id,
             output_mode: outputMode,
@@ -292,17 +417,27 @@ export function PdfPrepTab({
           }),
         }
       )
+      if (reqSeqRef.current !== seq || controller.signal.aborted) return
       setOrgResult(res)
       toast.success(
         `Sahifalar tayyorlandi (${res.total_output_pages} bet, 100% vektor)!`
       )
     } catch (e) {
+      if (
+        reqSeqRef.current !== seq ||
+        controller.signal.aborted ||
+        (e instanceof DOMException && e.name === "AbortError")
+      ) {
+        return
+      }
       const msg =
         e instanceof Error ? e.message : "Sahifalarni qayta ishlashda xato"
       setError(msg)
       toast.error(msg)
     } finally {
-      setOrgRunning(false)
+      if (reqSeqRef.current === seq) {
+        setOrgRunning(false)
+      }
     }
   }
 
@@ -341,12 +476,17 @@ export function PdfPrepTab({
 
   const handleRunFix = async () => {
     if (!inspectData) return
+    const seq = ++reqSeqRef.current
+    fixAbortRef.current?.abort()
+    const controller = new AbortController()
+    fixAbortRef.current = controller
     setFixRunning(true)
     setError(null)
     try {
       const res = await apiJson<PdfPrepFixResponse>("/api/pdf-prep/fix", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           source_job_id: inspectData.source_job_id,
           convert_to_curves: convertToCurves,
@@ -359,16 +499,26 @@ export function PdfPrepTab({
           strip_redundant_clips: stripRedundantClips,
         }),
       })
+      if (reqSeqRef.current !== seq || controller.signal.aborted) return
       setFixResult(res)
       toast.success(
         `${res.files_count} ta PDF fayl prepress standartiga tozalandi!`
       )
     } catch (e) {
+      if (
+        reqSeqRef.current !== seq ||
+        controller.signal.aborted ||
+        (e instanceof DOMException && e.name === "AbortError")
+      ) {
+        return
+      }
       const msg = e instanceof Error ? e.message : "PDF tozalashda xatolik"
       setError(msg)
       toast.error(msg)
     } finally {
-      setFixRunning(false)
+      if (reqSeqRef.current === seq) {
+        setFixRunning(false)
+      }
     }
   }
 
@@ -525,12 +675,22 @@ export function PdfPrepTab({
           <span>ZIP</span>
         </Button>
       )}
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={() => handleResetAll({ scrollToTop: true })}
+        title="Barcha fayllar, sozlamalar va natijalarni tozalab, qaytadan boshlash"
+      >
+        <RotateCcw />
+        <span>Qaytadan boshlash</span>
+      </Button>
     </CardAction>
     )
   }
 
   return (
-    <div className="space-y-5">
+    <div ref={pageTopRef} className="space-y-5">
       {/* Top Card: Upload & Mode Switcher */}
       <Card>
         <CardHeader className="pb-3">
@@ -596,6 +756,17 @@ export function PdfPrepTab({
                   <Upload />
                 )}
                 <span>PDF yuklash</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!canReset}
+                onClick={() => handleResetAll()}
+                title="Yuklangan PDF fayllar, sahifalar, sozlamalar va natijalarni tozalab, hammasini qaytadan boshlash"
+              >
+                <RotateCcw />
+                <span>Tozalash</span>
               </Button>
             </div>
           </div>

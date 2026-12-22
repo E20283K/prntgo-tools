@@ -11,6 +11,7 @@ import {
   Layers,
   Loader2,
   Plus,
+  RotateCcw,
   Trash2,
   Upload,
   X,
@@ -66,8 +67,32 @@ const MATERIAL_PRESETS = [
   "Kraft qog'oz 300 g/m²",
 ]
 
+const DEFAULT_SETTINGS = {
+  language: "uz" as ProofLanguage,
+  orientation: "landscape" as ProofOrientation,
+  orderNumber: "№ 2026-001",
+  revision: "v1",
+  clientName: "",
+  productName: "",
+  material: "Satin oq (Tekstil)",
+  quantity: "5 000 dona",
+  finishing: "Tikma / O'rtadan bukish",
+  notes: "",
+  pairFrontBack: true,
+  showTrimbox: true,
+  sewTopMm: "0",
+  sewBottomMm: "0",
+  sewLeftMm: "0",
+  sewRightMm: "0",
+  foldAxis: "none" as "none" | "horizontal" | "vertical",
+}
+
 export function ProofTab({ handoff, onClearHandoff }: ProofTabProps) {
+  const pageTopRef = useRef<HTMLDivElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const inspectAbortRef = useRef<AbortController | null>(null)
+  const runAbortRef = useRef<AbortController | null>(null)
+  const reqSeqRef = useRef(0)
 
   const [inspectData, setInspectData] = useState<ProofInspectResponse | null>(
     null
@@ -75,16 +100,26 @@ export function ProofTab({ handoff, onClearHandoff }: ProofTabProps) {
   const [loading, setLoading] = useState(false)
 
   // Proof sheet metadata
-  const [language, setLanguage] = useState<ProofLanguage>("uz")
-  const [orientation, setOrientation] = useState<ProofOrientation>("landscape")
-  const [orderNumber, setOrderNumber] = useState<string>("№ 2026-001")
-  const [revision, setRevision] = useState<string>("v1")
-  const [clientName, setClientName] = useState<string>("")
-  const [productName, setProductName] = useState<string>("")
-  const [material, setMaterial] = useState<string>("Satin oq (Tekstil)")
-  const [quantity, setQuantity] = useState<string>("5 000 dona")
-  const [finishing, setFinishing] = useState<string>("Tikma / O'rtadan bukish")
-  const [notes, setNotes] = useState<string>("")
+  const [language, setLanguage] = useState<ProofLanguage>(
+    DEFAULT_SETTINGS.language
+  )
+  const [orientation, setOrientation] = useState<ProofOrientation>(
+    DEFAULT_SETTINGS.orientation
+  )
+  const [orderNumber, setOrderNumber] = useState<string>(
+    DEFAULT_SETTINGS.orderNumber
+  )
+  const [revision, setRevision] = useState<string>(DEFAULT_SETTINGS.revision)
+  const [clientName, setClientName] = useState<string>(
+    DEFAULT_SETTINGS.clientName
+  )
+  const [productName, setProductName] = useState<string>(
+    DEFAULT_SETTINGS.productName
+  )
+  const [material, setMaterial] = useState<string>(DEFAULT_SETTINGS.material)
+  const [quantity, setQuantity] = useState<string>(DEFAULT_SETTINGS.quantity)
+  const [finishing, setFinishing] = useState<string>(DEFAULT_SETTINGS.finishing)
+  const [notes, setNotes] = useState<string>(DEFAULT_SETTINGS.notes)
   const [contactFooter, setContactFooter] = useState<string>(() => {
     try {
       return (
@@ -97,14 +132,22 @@ export function ProofTab({ handoff, onClearHandoff }: ProofTabProps) {
   })
 
   // Technical overlays
-  const [pairFrontBack, setPairFrontBack] = useState<boolean>(true)
-  const [showTrimbox, setShowTrimbox] = useState<boolean>(true)
-  const [sewTopMm, setSewTopMm] = useState<string>("0")
-  const [sewBottomMm, setSewBottomMm] = useState<string>("0")
-  const [sewLeftMm, setSewLeftMm] = useState<string>("0")
-  const [sewRightMm, setSewRightMm] = useState<string>("0")
+  const [pairFrontBack, setPairFrontBack] = useState<boolean>(
+    DEFAULT_SETTINGS.pairFrontBack
+  )
+  const [showTrimbox, setShowTrimbox] = useState<boolean>(
+    DEFAULT_SETTINGS.showTrimbox
+  )
+  const [sewTopMm, setSewTopMm] = useState<string>(DEFAULT_SETTINGS.sewTopMm)
+  const [sewBottomMm, setSewBottomMm] = useState<string>(
+    DEFAULT_SETTINGS.sewBottomMm
+  )
+  const [sewLeftMm, setSewLeftMm] = useState<string>(DEFAULT_SETTINGS.sewLeftMm)
+  const [sewRightMm, setSewRightMm] = useState<string>(
+    DEFAULT_SETTINGS.sewRightMm
+  )
   const [foldAxis, setFoldAxis] = useState<"none" | "horizontal" | "vertical">(
-    "none"
+    DEFAULT_SETTINGS.foldAxis
   )
 
   // Editable color palette
@@ -116,6 +159,92 @@ export function ProofTab({ handoff, onClearHandoff }: ProofTabProps) {
   const [copying, setCopying] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const hasModifiedSettings =
+    language !== DEFAULT_SETTINGS.language ||
+    orientation !== DEFAULT_SETTINGS.orientation ||
+    orderNumber !== DEFAULT_SETTINGS.orderNumber ||
+    revision !== DEFAULT_SETTINGS.revision ||
+    clientName !== DEFAULT_SETTINGS.clientName ||
+    productName !== DEFAULT_SETTINGS.productName ||
+    material !== DEFAULT_SETTINGS.material ||
+    quantity !== DEFAULT_SETTINGS.quantity ||
+    finishing !== DEFAULT_SETTINGS.finishing ||
+    notes !== DEFAULT_SETTINGS.notes ||
+    pairFrontBack !== DEFAULT_SETTINGS.pairFrontBack ||
+    showTrimbox !== DEFAULT_SETTINGS.showTrimbox ||
+    sewTopMm !== DEFAULT_SETTINGS.sewTopMm ||
+    sewBottomMm !== DEFAULT_SETTINGS.sewBottomMm ||
+    sewLeftMm !== DEFAULT_SETTINGS.sewLeftMm ||
+    sewRightMm !== DEFAULT_SETTINGS.sewRightMm ||
+    foldAxis !== DEFAULT_SETTINGS.foldAxis
+
+  const canReset = Boolean(
+    handoff ||
+      inspectData ||
+      loading ||
+      colors.length > 0 ||
+      running ||
+      result ||
+      error ||
+      hasModifiedSettings
+  )
+
+  useEffect(() => {
+    return () => {
+      reqSeqRef.current += 1
+      inspectAbortRef.current?.abort()
+      runAbortRef.current?.abort()
+    }
+  }, [])
+
+  const handleResetAll = (options?: { scrollToTop?: boolean }) => {
+    reqSeqRef.current += 1
+    inspectAbortRef.current?.abort()
+    inspectAbortRef.current = null
+    runAbortRef.current?.abort()
+    runAbortRef.current = null
+
+    if (handoff) {
+      onClearHandoff()
+    }
+    if (fileInputRef.current) {
+      fileInputRef.current.value = ""
+    }
+
+    setInspectData(null)
+    setLoading(false)
+    setLanguage(DEFAULT_SETTINGS.language)
+    setOrientation(DEFAULT_SETTINGS.orientation)
+    setOrderNumber(DEFAULT_SETTINGS.orderNumber)
+    setRevision(DEFAULT_SETTINGS.revision)
+    setClientName(DEFAULT_SETTINGS.clientName)
+    setProductName(DEFAULT_SETTINGS.productName)
+    setMaterial(DEFAULT_SETTINGS.material)
+    setQuantity(DEFAULT_SETTINGS.quantity)
+    setFinishing(DEFAULT_SETTINGS.finishing)
+    setNotes(DEFAULT_SETTINGS.notes)
+    setPairFrontBack(DEFAULT_SETTINGS.pairFrontBack)
+    setShowTrimbox(DEFAULT_SETTINGS.showTrimbox)
+    setSewTopMm(DEFAULT_SETTINGS.sewTopMm)
+    setSewBottomMm(DEFAULT_SETTINGS.sewBottomMm)
+    setSewLeftMm(DEFAULT_SETTINGS.sewLeftMm)
+    setSewRightMm(DEFAULT_SETTINGS.sewRightMm)
+    setFoldAxis(DEFAULT_SETTINGS.foldAxis)
+    setColors([])
+    setRunning(false)
+    setResult(null)
+    setActivePngIdx(0)
+    setError(null)
+
+    toast.success("Tasdiqlash blankasi tozalandi")
+
+    if (options?.scrollToTop) {
+      window.setTimeout(() => {
+        pageTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+      }, 50)
+    }
+  }
+
   useEffect(() => {
     try {
       window.localStorage.setItem(CONTACT_STORAGE_KEY, contactFooter)
@@ -126,6 +255,11 @@ export function ProofTab({ handoff, onClearHandoff }: ProofTabProps) {
 
   const runInspect = useCallback(
     async (opts: { files?: File[]; handoffData?: ProofHandoff }) => {
+      const seq = ++reqSeqRef.current
+      inspectAbortRef.current?.abort()
+      const controller = new AbortController()
+      inspectAbortRef.current = controller
+
       setLoading(true)
       setError(null)
       setResult(null)
@@ -144,7 +278,9 @@ export function ProofTab({ handoff, onClearHandoff }: ProofTabProps) {
         const data = await apiJson<ProofInspectResponse>("/api/proof/inspect", {
           method: "POST",
           body: fd,
+          signal: controller.signal,
         })
+        if (reqSeqRef.current !== seq || controller.signal.aborted) return
         setInspectData(data)
         setColors(data.detected_colors)
         if (data.pages[0]) {
@@ -159,11 +295,20 @@ export function ProofTab({ handoff, onClearHandoff }: ProofTabProps) {
           `${data.total_pages} ta dizayn va ${data.detected_colors.length} ta rang aniqlandi`
         )
       } catch (e) {
+        if (
+          reqSeqRef.current !== seq ||
+          controller.signal.aborted ||
+          (e instanceof DOMException && e.name === "AbortError")
+        ) {
+          return
+        }
         const msg = e instanceof Error ? e.message : "PDF tahlilida xatolik"
         setError(msg)
         toast.error(msg)
       } finally {
-        setLoading(false)
+        if (reqSeqRef.current === seq) {
+          setLoading(false)
+        }
       }
     },
     []
@@ -179,12 +324,17 @@ export function ProofTab({ handoff, onClearHandoff }: ProofTabProps) {
 
   const handleGenerate = async () => {
     if (!inspectData) return
+    const seq = ++reqSeqRef.current
+    runAbortRef.current?.abort()
+    const controller = new AbortController()
+    runAbortRef.current = controller
     setRunning(true)
     setError(null)
     try {
       const res = await apiJson<ProofRunResponse>("/api/proof/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           source_job_id: inspectData.source_job_id,
           language,
@@ -208,17 +358,27 @@ export function ProofTab({ handoff, onClearHandoff }: ProofTabProps) {
           colors,
         }),
       })
+      if (reqSeqRef.current !== seq || controller.signal.aborted) return
       setResult(res)
       setActivePngIdx(0)
       toast.success(
         `Tasdiqlash blankasi tayyor (${res.sheet_count} varaq PDF + 200 DPI PNG)!`
       )
     } catch (e) {
+      if (
+        reqSeqRef.current !== seq ||
+        controller.signal.aborted ||
+        (e instanceof DOMException && e.name === "AbortError")
+      ) {
+        return
+      }
       const msg = e instanceof Error ? e.message : "Blanka yaratishda xatolik"
       setError(msg)
       toast.error(msg)
     } finally {
-      setRunning(false)
+      if (reqSeqRef.current === seq) {
+        setRunning(false)
+      }
     }
   }
 
@@ -249,7 +409,7 @@ export function ProofTab({ handoff, onClearHandoff }: ProofTabProps) {
   }
 
   return (
-    <div className="space-y-5">
+    <div ref={pageTopRef} className="space-y-5">
       <Card>
         <CardHeader className="pb-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -266,7 +426,7 @@ export function ProofTab({ handoff, onClearHandoff }: ProofTabProps) {
                 palitrali va imzo blokli A4 PDF hamda 200 DPI PNG yaratadi.
               </CardDescription>
             </div>
-            <div>
+            <div className="flex flex-wrap items-center gap-2">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -290,6 +450,17 @@ export function ProofTab({ handoff, onClearHandoff }: ProofTabProps) {
               >
                 {loading ? <Loader2 className="animate-spin" /> : <Upload />}
                 <span>Dizayn PDF yuklash</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!canReset}
+                onClick={() => handleResetAll()}
+                title="Yuklangan fayllar, buyurtma ma'lumotlari, ranglar va natijani tozalab, hammasini qaytadan boshlash"
+              >
+                <RotateCcw />
+                <span>Tozalash</span>
               </Button>
             </div>
           </div>
@@ -785,6 +956,16 @@ export function ProofTab({ handoff, onClearHandoff }: ProofTabProps) {
                         <span>ZIP</span>
                       </Button>
                     )}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleResetAll({ scrollToTop: true })}
+                      title="Barcha fayllar, buyurtma ma'lumotlari va natijani tozalab, qaytadan boshlash"
+                    >
+                      <RotateCcw />
+                      <span>Qaytadan boshlash</span>
+                    </Button>
                   </CardAction>
                 )}
               </div>

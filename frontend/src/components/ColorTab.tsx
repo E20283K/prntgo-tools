@@ -14,6 +14,7 @@ import {
   Loader2,
   Palette,
   RefreshCw,
+  RotateCcw,
   Upload,
   Wrench,
   X,
@@ -78,6 +79,15 @@ interface EditableColorRow {
   targetPureK100: boolean
 }
 
+const DEFAULT_COLOR_SETTINGS = {
+  tolerance: 0.04,
+  exportPlates: true,
+  mirrorX: false,
+  negative: false,
+  trappingMm: "0",
+  regMarks: false,
+}
+
 export function ColorTab({
   handoff,
   onClearHandoff,
@@ -87,26 +97,101 @@ export function ColorTab({
   onSendToPdfPrep,
   onSendToProof,
 }: ColorTabProps) {
+  const pageTopRef = useRef<HTMLDivElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const inspectAbortRef = useRef<AbortController | null>(null)
+  const runAbortRef = useRef<AbortController | null>(null)
+  const reqSeqRef = useRef(0)
   const corel = useCorelSettings()
 
   const [inspectData, setInspectData] =
     useState<ColorStudioInspectResponse | null>(null)
   const [loading, setLoading] = useState(false)
-  const [tolerance, setTolerance] = useState<number>(0.04)
+  const [tolerance, setTolerance] = useState<number>(
+    DEFAULT_COLOR_SETTINGS.tolerance
+  )
   const [rows, setRows] = useState<EditableColorRow[]>([])
 
   // Plate export options
-  const [exportPlates, setExportPlates] = useState<boolean>(true)
-  const [mirrorX, setMirrorX] = useState<boolean>(false)
-  const [negative, setNegative] = useState<boolean>(false)
-  const [trappingMm, setTrappingMm] = useState<string>("0")
-  const [regMarks, setRegMarks] = useState<boolean>(false)
+  const [exportPlates, setExportPlates] = useState<boolean>(
+    DEFAULT_COLOR_SETTINGS.exportPlates
+  )
+  const [mirrorX, setMirrorX] = useState<boolean>(DEFAULT_COLOR_SETTINGS.mirrorX)
+  const [negative, setNegative] = useState<boolean>(
+    DEFAULT_COLOR_SETTINGS.negative
+  )
+  const [trappingMm, setTrappingMm] = useState<string>(
+    DEFAULT_COLOR_SETTINGS.trappingMm
+  )
+  const [regMarks, setRegMarks] = useState<boolean>(
+    DEFAULT_COLOR_SETTINGS.regMarks
+  )
 
   const [running, setRunning] = useState(false)
   const [result, setResult] = useState<ColorStudioRunResponse | null>(null)
   const [activePlateIdx, setActivePlateIdx] = useState<number>(0)
   const [error, setError] = useState<string | null>(null)
+
+  const canReset = Boolean(
+    handoff ||
+      inspectData ||
+      loading ||
+      rows.length > 0 ||
+      running ||
+      result ||
+      error ||
+      tolerance !== DEFAULT_COLOR_SETTINGS.tolerance ||
+      exportPlates !== DEFAULT_COLOR_SETTINGS.exportPlates ||
+      mirrorX !== DEFAULT_COLOR_SETTINGS.mirrorX ||
+      negative !== DEFAULT_COLOR_SETTINGS.negative ||
+      trappingMm !== DEFAULT_COLOR_SETTINGS.trappingMm ||
+      regMarks !== DEFAULT_COLOR_SETTINGS.regMarks
+  )
+
+  useEffect(() => {
+    return () => {
+      reqSeqRef.current += 1
+      inspectAbortRef.current?.abort()
+      runAbortRef.current?.abort()
+    }
+  }, [])
+
+  const handleResetAll = (options?: { scrollToTop?: boolean }) => {
+    reqSeqRef.current += 1
+    inspectAbortRef.current?.abort()
+    inspectAbortRef.current = null
+    runAbortRef.current?.abort()
+    runAbortRef.current = null
+
+    if (handoff) {
+      onClearHandoff()
+    }
+    if (fileInputRef.current) {
+      fileInputRef.current.value = ""
+    }
+
+    setInspectData(null)
+    setLoading(false)
+    setTolerance(DEFAULT_COLOR_SETTINGS.tolerance)
+    setRows([])
+    setExportPlates(DEFAULT_COLOR_SETTINGS.exportPlates)
+    setMirrorX(DEFAULT_COLOR_SETTINGS.mirrorX)
+    setNegative(DEFAULT_COLOR_SETTINGS.negative)
+    setTrappingMm(DEFAULT_COLOR_SETTINGS.trappingMm)
+    setRegMarks(DEFAULT_COLOR_SETTINGS.regMarks)
+    setRunning(false)
+    setResult(null)
+    setActivePlateIdx(0)
+    setError(null)
+
+    toast.success("Rang ustasi tozalandi")
+
+    if (options?.scrollToTop) {
+      window.setTimeout(() => {
+        pageTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+      }, 50)
+    }
+  }
 
   const syncRows = (colors: StudioColorSwatch[]) => {
     setRows(
@@ -126,6 +211,11 @@ export function ColorTab({
       handoffData?: ColorStudioHandoff
       tol?: number
     }) => {
+      const seq = ++reqSeqRef.current
+      inspectAbortRef.current?.abort()
+      const controller = new AbortController()
+      inspectAbortRef.current = controller
+
       setLoading(true)
       setError(null)
       setResult(null)
@@ -140,19 +230,29 @@ export function ColorTab({
         fd.append("tolerance", String(opts.tol ?? 0.04))
         const data = await apiJson<ColorStudioInspectResponse>(
           "/api/color-studio/inspect",
-          { method: "POST", body: fd }
+          { method: "POST", body: fd, signal: controller.signal }
         )
+        if (reqSeqRef.current !== seq || controller.signal.aborted) return
         setInspectData(data)
         syncRows(data.colors)
         toast.success(
           `${data.colors.length} ta alohida vektor rang aniqlandi (${data.width_mm}×${data.height_mm} mm)`
         )
       } catch (e) {
+        if (
+          reqSeqRef.current !== seq ||
+          controller.signal.aborted ||
+          (e instanceof DOMException && e.name === "AbortError")
+        ) {
+          return
+        }
         const msg = e instanceof Error ? e.message : "Rang tahlilida xatolik"
         setError(msg)
         toast.error(msg)
       } finally {
-        setLoading(false)
+        if (reqSeqRef.current === seq) {
+          setLoading(false)
+        }
       }
     },
     []
@@ -168,6 +268,10 @@ export function ColorTab({
 
   const handleReinspect = async () => {
     if (!inspectData) return
+    const seq = ++reqSeqRef.current
+    inspectAbortRef.current?.abort()
+    const controller = new AbortController()
+    inspectAbortRef.current = controller
     setLoading(true)
     try {
       const data = await apiJson<ColorStudioInspectResponse>(
@@ -175,19 +279,30 @@ export function ColorTab({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
           body: JSON.stringify({
             source_job_id: inspectData.source_job_id,
             tolerance,
           }),
         }
       )
+      if (reqSeqRef.current !== seq || controller.signal.aborted) return
       setInspectData(data)
       syncRows(data.colors)
       toast.success(`Qayta tekshirildi: ${data.colors.length} ta rang`)
     } catch (e) {
+      if (
+        reqSeqRef.current !== seq ||
+        controller.signal.aborted ||
+        (e instanceof DOMException && e.name === "AbortError")
+      ) {
+        return
+      }
       toast.error(e instanceof Error ? e.message : "Xatolik")
     } finally {
-      setLoading(false)
+      if (reqSeqRef.current === seq) {
+        setLoading(false)
+      }
     }
   }
 
@@ -224,6 +339,10 @@ export function ColorTab({
 
   const handleRun = async () => {
     if (!inspectData) return
+    const seq = ++reqSeqRef.current
+    runAbortRef.current?.abort()
+    const controller = new AbortController()
+    runAbortRef.current = controller
     setRunning(true)
     setError(null)
     try {
@@ -232,6 +351,7 @@ export function ColorTab({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
           body: JSON.stringify({
             source_job_id: inspectData.source_job_id,
             tolerance,
@@ -252,24 +372,34 @@ export function ColorTab({
           }),
         }
       )
+      if (reqSeqRef.current !== seq || controller.signal.aborted) return
       setResult(res)
       setActivePlateIdx(0)
       toast.success(
         `Tayyor! ${res.final_colors.length} ta rang qoldi${res.plates_count > 0 ? `, ${res.plates_count} ta plyonka chiqarildi` : ""}`
       )
     } catch (e) {
+      if (
+        reqSeqRef.current !== seq ||
+        controller.signal.aborted ||
+        (e instanceof DOMException && e.name === "AbortError")
+      ) {
+        return
+      }
       const msg = e instanceof Error ? e.message : "Ranglarni qayta ishlashda xato"
       setError(msg)
       toast.error(msg)
     } finally {
-      setRunning(false)
+      if (reqSeqRef.current === seq) {
+        setRunning(false)
+      }
     }
   }
 
   const blackLikeCount = rows.filter((r) => r.swatch.is_black_like).length
 
   return (
-    <div className="space-y-5">
+    <div ref={pageTopRef} className="space-y-5">
       <Card>
         <CardHeader className="pb-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -287,7 +417,7 @@ export function ColorTab({
                 plyonkalarini (Mirror / Negativ / Trapping) chiqaring.
               </CardDescription>
             </div>
-            <div>
+            <div className="flex flex-wrap items-center gap-2">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -310,6 +440,17 @@ export function ColorTab({
               >
                 {loading ? <Loader2 className="animate-spin" /> : <Upload />}
                 <span>PDF yuklash</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!canReset}
+                onClick={() => handleResetAll()}
+                title="Yuklangan fayl, rang sozlamalari, plyonka parametrlari va natijani tozalab, hammasini qaytadan boshlash"
+              >
+                <RotateCcw />
+                <span>Tozalash</span>
               </Button>
             </div>
           </div>
@@ -758,6 +899,16 @@ export function ColorTab({
                   <span>ZIP</span>
                 </Button>
               )}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => handleResetAll({ scrollToTop: true })}
+                title="Yuklangan fayl, rang sozlamalari va natijani tozalab, qaytadan boshlash"
+              >
+                <RotateCcw />
+                <span>Qaytadan boshlash</span>
+              </Button>
             </CardAction>
           </CardHeader>
 
