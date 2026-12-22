@@ -16,6 +16,7 @@ import {
 import { toast } from "sonner"
 
 import { useCorelSettings } from "@/components/CorelExportBar"
+import { TelegramSendButton } from "@/components/TelegramControls"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -335,6 +336,12 @@ export function RecentJobsSheet({
                           <span>ZIP</span>
                         </Button>
                       )}
+                      <TelegramSendButton
+                        jobId={job.job_id}
+                        size="xs"
+                        variant="outline"
+                        label="Telegram"
+                      />
                     </div>
 
                     {/* 1-Click Handoffs */}

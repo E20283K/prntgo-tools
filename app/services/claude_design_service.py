@@ -43,6 +43,7 @@ from app.jobs import (
     load_job_meta,
     save_job_meta,
 )
+from app.telegram_bridge import enqueue_error_notice, enqueue_job_delivery, is_valid_recipient
 
 logger = logging.getLogger("printhub.claude_design")
 
@@ -1572,6 +1573,7 @@ class GenerationRun:
         self.job_id: Optional[str] = None
         self.result: Optional[Dict[str, Any]] = None
         self.error: Optional[str] = None
+        self.telegram_delivery_id: Optional[str] = None
         self.proc: Optional[subprocess.Popen] = None
         self.cancel_event = threading.Event()
         self._logs: List[Dict[str, Any]] = []
@@ -1604,6 +1606,7 @@ class GenerationRun:
             "next": next_seq,
             "result": self.result,
             "error": self.error,
+            "telegram_delivery_id": self.telegram_delivery_id,
         }
 
     def cancel(self) -> None:
@@ -1794,9 +1797,16 @@ def _cleanup_old_runs() -> None:
 
 
 def start_ai_design_run(
-    job_fn: Optional[Callable[..., Dict[str, Any]]] = None, **kwargs: Any
+    job_fn: Optional[Callable[..., Dict[str, Any]]] = None,
+    notify_telegram_chat_id: Optional[int] = None,
+    notify_note: str = "",
+    **kwargs: Any,
 ) -> Dict[str, Any]:
     """Start a design job (new by default) in a background thread and return its run_id."""
+    if notify_telegram_chat_id is not None and not is_valid_recipient(notify_telegram_chat_id):
+        raise ValueError(
+            "Tanlangan Telegram qabul qiluvchi topilmadi. Avval botga /start yuboring."
+        )
     _cleanup_old_runs()
     run = GenerationRun()
     with _RUNS_LOCK:
@@ -1805,7 +1815,21 @@ def start_ai_design_run(
     def worker() -> None:
         try:
             run.result = (job_fn or run_ai_design_job)(run=run, **kwargs)
+            run.job_id = str((run.result or {}).get("job_id") or "") or None
             run.status = "done"
+            if notify_telegram_chat_id is not None and run.job_id:
+                try:
+                    delivery = enqueue_job_delivery(
+                        run.job_id,
+                        notify_telegram_chat_id,
+                        note=notify_note,
+                        source="web_async",
+                        title="AI Dizayn",
+                    )
+                    run.telegram_delivery_id = delivery["delivery_id"]
+                    run.log("Natija Telegram botga yuborish navbatiga qo'yildi.", kind="success")
+                except Exception as tg_exc:
+                    run.log(f"Telegram yuborishda ogohlantirish: {tg_exc}", kind="error")
         except GenerationCancelled as e:
             run.status = "cancelled"
             run.error = str(e)
@@ -1813,6 +1837,14 @@ def start_ai_design_run(
             run.status = "cancelled" if run.cancel_event.is_set() else "error"
             run.error = str(e)
             run.log(str(e), kind="error")
+            if run.status == "error" and notify_telegram_chat_id is not None:
+                enqueue_error_notice(
+                    notify_telegram_chat_id,
+                    title="AI Dizayn",
+                    error=str(e),
+                    note=notify_note,
+                    source="web_async",
+                )
         finally:
             run.finished_at = time.time()
 

@@ -21,6 +21,7 @@ import {
 import { toast } from "sonner"
 
 import { Badge } from "@/components/ui/badge"
+import { TelegramSendButton } from "@/components/TelegramControls"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -605,6 +606,13 @@ export function VectorCraftTab({
                 <Wrench className="size-3" />
                 Krivoy
               </Button>
+              <TelegramSendButton
+                jobId={exportedJob.job_id}
+                label="Telegram"
+                size="sm"
+                variant="outline"
+                className="h-7 px-2.5 text-xs"
+              />
             </div>
           )}
         </div>

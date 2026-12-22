@@ -36,6 +36,8 @@ import { toast } from "sonner"
 
 import { CorelExportBar, useCorelSettings } from "@/components/CorelExportBar"
 import { PdfPreview } from "@/components/PdfPreview"
+import { useTelegram } from "@/components/TelegramContext"
+import { TelegramNotifyToggle } from "@/components/TelegramControls"
 import { VdpCanvasEditor } from "@/components/VdpCanvasEditor"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -200,6 +202,8 @@ export function VdpTab({
   const inspectAbortRef = useRef<AbortController | null>(null)
   const previewAbortRef = useRef<AbortController | null>(null)
   const runAbortRef = useRef<AbortController | null>(null)
+  const telegram = useTelegram()
+  const [notifyTelegram, setNotifyTelegram] = useState(false)
   const reqSeqRef = useRef(0)
   const corel = useCorelSettings()
 
@@ -643,12 +647,18 @@ export function VdpTab({
           qty_column: qtyColumn || null,
           name_column: nameColumn || null,
           convert_to_curves: convertToCurves,
+          notify_telegram_chat_id:
+            notifyTelegram && telegram.selectedChatId
+              ? telegram.selectedChatId
+              : null,
         }),
       })
       if (reqSeqRef.current !== seq || controller.signal.aborted) return
       setResult(res)
       toast.success(
-        `${res.rows_count} ta qator (${res.total_pages} bet) 100% vektor PDF generatsiya qilindi!`
+        notifyTelegram && telegram.selectedRecipient
+          ? `${res.rows_count} ta qator (${res.total_pages} bet) yaratildi va ${telegram.selectedRecipient.name} Telegram'iga yuborildi!`
+          : `${res.rows_count} ta qator (${res.total_pages} bet) 100% vektor PDF generatsiya qilindi!`
       )
     } catch (e) {
       if (
@@ -1034,6 +1044,13 @@ export function VdpTab({
                     onCheckedChange={setConvertToCurves}
                   />
                 </div>
+
+                <TelegramNotifyToggle
+                  id="vdp-notify-tg"
+                  compact
+                  checked={notifyTelegram}
+                  onCheckedChange={setNotifyTelegram}
+                />
 
                 <Button
                   className="w-full"

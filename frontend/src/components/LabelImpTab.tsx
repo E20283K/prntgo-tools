@@ -64,6 +64,8 @@ import {
 } from "@/components/ui/table"
 import { CorelExportBar, useCorelSettings } from "@/components/CorelExportBar"
 import { PdfPreview } from "@/components/PdfPreview"
+import { useTelegram } from "@/components/TelegramContext"
+import { TelegramNotifyToggle } from "@/components/TelegramControls"
 import {
   apiFetch,
   jobCdrBundleUrl,
@@ -118,6 +120,8 @@ const DEFAULT_SETTINGS = {
 } as const
 
 export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
+  const telegram = useTelegram()
+  const [notifyTelegram, setNotifyTelegram] = useState(false)
   const corel = useCorelSettings()
   const [files, setFiles] = useState<File[]>([])
   const [dragOver, setDragOver] = useState(false)
@@ -748,6 +752,9 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
       fd.append("fix_hairlines", String(effectiveFixHairlines))
       fd.append("min_line_mm", minLineMm)
       fd.append("strip_redundant_clips", String(effectiveStripClips))
+      if (notifyTelegram && telegram.selectedChatId) {
+        fd.append("notify_telegram_chat_id", String(telegram.selectedChatId))
+      }
       if (excludedIndices.length > 0 || hasCustomOrderOrRepeats) {
         const expanded = activeItems.flatMap(({ idx }) => {
           const repeat = Math.max(1, columnRepeats[idx] ?? 1)
@@ -798,7 +805,11 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
 
         if (statusData.status === "done" && statusData.result) {
           setResult(statusData.result)
-          toast.success("Val montaji muvaffaqiyatli yakunlandi")
+          toast.success(
+            notifyTelegram && telegram.selectedRecipient
+              ? `Val montaji tayyor va ${telegram.selectedRecipient.name} Telegram'iga yuborildi!`
+              : "Val montaji muvaffaqiyatli yakunlandi"
+          )
           window.setTimeout(() => {
             resultCardRef.current?.scrollIntoView({ behavior: "smooth" })
           }, 100)
@@ -1613,6 +1624,12 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
                 </AccordionContent>
               </AccordionItem>
             </Accordion>
+
+            <TelegramNotifyToggle
+              id="label-imp-notify-tg"
+              checked={notifyTelegram}
+              onCheckedChange={setNotifyTelegram}
+            />
 
             <Button
               size="lg"

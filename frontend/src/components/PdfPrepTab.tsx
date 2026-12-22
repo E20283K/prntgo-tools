@@ -36,6 +36,8 @@ import { toast } from "sonner"
 
 import { CorelExportBar, useCorelSettings } from "@/components/CorelExportBar"
 import { PdfPreview } from "@/components/PdfPreview"
+import { useTelegram } from "@/components/TelegramContext"
+import { TelegramNotifyToggle } from "@/components/TelegramControls"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -141,6 +143,8 @@ export function PdfPrepTab({
   const fixAbortRef = useRef<AbortController | null>(null)
   const reqSeqRef = useRef(0)
   const corel = useCorelSettings()
+  const telegram = useTelegram()
+  const [notifyTelegram, setNotifyTelegram] = useState(false)
 
   const [mode, setMode] = useState<"organize" | "fix">("organize")
   const [inspectData, setInspectData] = useState<PdfPrepInspectResponse | null>(
@@ -497,12 +501,18 @@ export function PdfPrepTab({
           fix_hairlines: fixHairlines,
           min_line_mm: Math.max(0.05, parseFloat(minLineMm) || 0.15),
           strip_redundant_clips: stripRedundantClips,
+          notify_telegram_chat_id:
+            notifyTelegram && telegram.selectedChatId
+              ? telegram.selectedChatId
+              : null,
         }),
       })
       if (reqSeqRef.current !== seq || controller.signal.aborted) return
       setFixResult(res)
       toast.success(
-        `${res.files_count} ta PDF fayl prepress standartiga tozalandi!`
+        notifyTelegram && telegram.selectedRecipient
+          ? `${res.files_count} ta PDF tozalandi va ${telegram.selectedRecipient.name} Telegram'iga yuborildi!`
+          : `${res.files_count} ta PDF fayl prepress standartiga tozalandi!`
       )
     } catch (e) {
       if (
@@ -1536,6 +1546,12 @@ export function PdfPrepTab({
                     />
                   </div>
                 </div>
+
+                <TelegramNotifyToggle
+                  id="pdf-prep-notify-tg"
+                  checked={notifyTelegram}
+                  onCheckedChange={setNotifyTelegram}
+                />
 
                 <Button
                   className="w-full"

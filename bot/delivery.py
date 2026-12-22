@@ -27,6 +27,26 @@ MAX_TG_UPLOAD_BYTES = int(49.5 * 1024 * 1024)  # Safe margin under Telegram's 50
 MAX_MEDIA_GROUP = 10
 
 
+class BotChatTarget:
+    """Adapter exposing aiogram Message-style ``answer_*`` methods for a ``(bot, chat_id)`` pair."""
+
+    def __init__(self, bot: Any, chat_id: int) -> None:
+        self.bot = bot
+        self.chat_id = int(chat_id)
+
+    async def answer(self, text: str, **kwargs: Any) -> Any:
+        return await self.bot.send_message(chat_id=self.chat_id, text=text, **kwargs)
+
+    async def answer_document(self, document: Any, **kwargs: Any) -> Any:
+        return await self.bot.send_document(chat_id=self.chat_id, document=document, **kwargs)
+
+    async def answer_photo(self, photo: Any, **kwargs: Any) -> Any:
+        return await self.bot.send_photo(chat_id=self.chat_id, photo=photo, **kwargs)
+
+    async def answer_media_group(self, media: Any, **kwargs: Any) -> Any:
+        return await self.bot.send_media_group(chat_id=self.chat_id, media=media, **kwargs)
+
+
 @dataclass
 class DeliveryPlan:
     mode: str  # "single" | "media_group" | "combined_and_zip" | "oversized_only"
@@ -147,7 +167,7 @@ def build_next_steps_kb(
             InlineKeyboardButton(text="📋 Tasdiqlash →", callback_data=make_callback("go", "proof", token)),
             InlineKeyboardButton(text="🔧 Krivoy →", callback_data=make_callback("go", "krivoy", token)),
         ])
-    elif current_tool in ("ramka", "buklama", "sela", "vdp", "krivoy", "rang", "ai"):
+    elif current_tool in ("ramka", "buklama", "sela", "vdp", "krivoy", "rang", "ai", "extractor"):
         # First row: Imposition targets
         rows.append([
             InlineKeyboardButton(text="⚙️ Val Montaji →", callback_data=make_callback("go", "val", token)),
@@ -167,13 +187,13 @@ def build_next_steps_kb(
             rows.append(siblings)
 
         more: List[Any] = []
-        if current_tool in ("ramka", "krivoy", "vdp", "ai"):
+        if current_tool in ("ramka", "krivoy", "vdp", "ai", "extractor"):
             more.append(InlineKeyboardButton(text="📖 Buklama →", callback_data=make_callback("go", "buklama", token)))
-        if current_tool in ("krivoy", "vdp", "ai"):
+        if current_tool in ("krivoy", "vdp", "ai", "extractor"):
             more.append(InlineKeyboardButton(text="📐 Ramka →", callback_data=make_callback("go", "ramka", token)))
-        if current_tool in ("ramka", "krivoy", "rang", "vdp", "ai"):
+        if current_tool in ("ramka", "krivoy", "rang", "vdp", "ai", "extractor"):
             more.append(InlineKeyboardButton(text="✂️ Bleed →", callback_data=make_callback("go", "bleed", token)))
-        if current_tool in ("ramka", "buklama", "krivoy", "vdp", "ai"):
+        if current_tool in ("ramka", "buklama", "krivoy", "vdp", "ai", "extractor"):
             more.append(InlineKeyboardButton(text="🎨 Rang →", callback_data=make_callback("go", "rang", token)))
         for i in range(0, len(more), 2):
             rows.append(more[i : i + 2])

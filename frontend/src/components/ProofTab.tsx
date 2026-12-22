@@ -19,6 +19,7 @@ import {
 import { toast } from "sonner"
 
 import { PdfPreview } from "@/components/PdfPreview"
+import { TelegramSendButton } from "@/components/TelegramControls"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -895,6 +896,13 @@ export function ProofTab({ handoff, onClearHandoff }: ProofTabProps) {
 
                 {result && (
                   <CardAction className="flex flex-wrap gap-1.5">
+                    <TelegramSendButton
+                      jobId={result.job_id}
+                      label="Telegram'ga (Forward)"
+                      size="sm"
+                      variant="default"
+                      className="bg-sky-600 text-white hover:bg-sky-700"
+                    />
                     <Button
                       size="sm"
                       disabled={copying}

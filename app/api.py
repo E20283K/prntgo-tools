@@ -46,6 +46,7 @@ from app.corel_converter import (
     build_standalone_converter_zip,
 )
 from app.jobs import cleanup_old_jobs, delete_job, get_job_output_file, list_recent_jobs
+from app import telegram_bridge
 from app.services import (
     bleed_dieline_service,
     claude_design_service,
@@ -78,6 +79,7 @@ async def _periodic_job_cleanup() -> None:
         try:
             claude_terminal_service.PTY_MANAGER.check_idle_cleanup()
             removed = await asyncio.to_thread(cleanup_old_jobs)
+            await asyncio.to_thread(telegram_bridge.cleanup_old_bridge_files)
             if removed > 0:
                 logger.info("Avto-tozalash: %d ta eski job papkasi o'chirildi.", removed)
         except asyncio.CancelledError:
@@ -328,6 +330,110 @@ def download_standalone_cdr_converter(
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="{zip_name}"'},
     )
+
+
+# ---------------------------------------------------------------------------
+# Telegram Bot Bridge (Web -> Telegram Delivery & Recipients)
+# ---------------------------------------------------------------------------
+class TelegramSendJobRequest(BaseModel):
+    job_id: str
+    chat_id: int
+    filenames: Optional[List[str]] = None
+    note: str = ""
+    include_cdr: bool = False
+    cdr_version: int = DEFAULT_COREL_VERSION
+    title: str = ""
+
+
+class TelegramSendTerminalRequest(BaseModel):
+    filename: str
+    chat_id: int
+    note: str = ""
+    include_cdr: bool = False
+    cdr_version: int = DEFAULT_COREL_VERSION
+
+
+def _parse_optional_chat_id(raw: Optional[str]) -> Optional[int]:
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    if not s:
+        return None
+    if s.lstrip("-").isdigit():
+        return int(s)
+    raise ValueError("Noto'g'ri Telegram chat_id qiymati.")
+
+
+@app.get("/api/telegram/status", dependencies=[Depends(require_auth)])
+def telegram_bridge_status() -> Dict[str, Any]:
+    st = telegram_bridge.get_bot_status()
+    return {
+        **st,
+        "recipients": telegram_bridge.list_recipients(),
+    }
+
+
+@app.post("/api/telegram/link-token", dependencies=[Depends(require_auth)])
+def telegram_create_link_token() -> Dict[str, Any]:
+    return telegram_bridge.create_link_token()
+
+
+@app.get("/api/telegram/link-token/{token}", dependencies=[Depends(require_auth)])
+def telegram_check_link_token(token: str) -> Dict[str, Any]:
+    return telegram_bridge.check_link_token(token)
+
+
+@app.post("/api/telegram/send-job", dependencies=[Depends(require_auth)])
+def telegram_send_job(body: TelegramSendJobRequest) -> Dict[str, Any]:
+    try:
+        return telegram_bridge.enqueue_job_delivery(
+            job_id=body.job_id,
+            chat_id=body.chat_id,
+            filenames=body.filenames,
+            note=body.note,
+            include_cdr=body.include_cdr,
+            cdr_version=body.cdr_version,
+            source="web_manual",
+            title=body.title,
+        )
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/telegram/send-terminal-output", dependencies=[Depends(require_auth)])
+async def telegram_send_terminal_output(body: TelegramSendTerminalRequest) -> Dict[str, Any]:
+    try:
+        if not telegram_bridge.is_valid_recipient(body.chat_id):
+            raise ValueError(
+                "Tanlangan Telegram qabul qiluvchi topilmadi. Avval botga /start yuboring."
+            )
+        promoted = await asyncio.to_thread(
+            claude_design_service.promote_terminal_output_to_job,
+            body.filename,
+        )
+        return telegram_bridge.enqueue_job_delivery(
+            job_id=promoted["job_id"],
+            chat_id=body.chat_id,
+            note=body.note,
+            include_cdr=body.include_cdr,
+            cdr_version=body.cdr_version,
+            source="web_manual",
+            title="AI Terminal",
+        )
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/telegram/deliveries/{delivery_id}", dependencies=[Depends(require_auth)])
+def telegram_delivery_status(delivery_id: str) -> Dict[str, Any]:
+    data = telegram_bridge.get_delivery_status(delivery_id)
+    if not data:
+        raise HTTPException(status_code=404, detail="Yetkazish holati topilmadi.")
+    return data
 
 
 # ---------------------------------------------------------------------------
@@ -709,6 +815,8 @@ async def label_imp_run_start(
     fix_hairlines: bool = Form(False),
     min_line_mm: float = Form(0.15),
     strip_redundant_clips: bool = Form(False),
+    notify_telegram_chat_id: Optional[str] = Form(None),
+    notify_note: str = Form(""),
 ) -> Dict[str, Any]:
     """Start label imposition in background; poll /api/label-imp/runs/{run_id} for live progress."""
     try:
@@ -722,6 +830,7 @@ async def label_imp_run_start(
         rm_w = float(regmark_custom_width_mm) if (regmark_custom_width_mm and regmark_custom_width_mm.strip()) else None
         sel_indices = [int(x) for x in json.loads(selected_indices_json)] if (selected_indices_json and selected_indices_json.strip()) else None
         handoff_names = json.loads(from_filenames_json) if (from_filenames_json and from_filenames_json.strip()) else None
+        tg_chat_id = _parse_optional_chat_id(notify_telegram_chat_id)
 
         return label_imp_service.start_label_imposition_run(
             uploaded_files=uploaded,
@@ -749,6 +858,8 @@ async def label_imp_run_start(
             fix_hairlines=fix_hairlines,
             min_line_mm=min_line_mm,
             strip_redundant_clips=strip_redundant_clips,
+            notify_telegram_chat_id=tg_chat_id,
+            notify_note=notify_note,
         )
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -1148,6 +1259,8 @@ class PdfPrepFixRequest(BaseModel):
     fix_hairlines: bool = True
     min_line_mm: float = 0.15
     strip_redundant_clips: bool = True
+    notify_telegram_chat_id: Optional[int] = None
+    notify_note: str = ""
 
 
 @app.post("/api/pdf-prep/inspect", dependencies=[Depends(require_auth)])
@@ -1188,8 +1301,13 @@ async def pdf_prep_organize(body: PdfPrepOrganizeRequest) -> Dict[str, Any]:
 
 @app.post("/api/pdf-prep/fix", dependencies=[Depends(require_auth)])
 async def pdf_prep_fix(body: PdfPrepFixRequest) -> Dict[str, Any]:
+    if body.notify_telegram_chat_id is not None and not telegram_bridge.is_valid_recipient(body.notify_telegram_chat_id):
+        raise HTTPException(
+            status_code=400,
+            detail="Tanlangan Telegram qabul qiluvchi topilmadi. Avval botga /start yuboring.",
+        )
     try:
-        return await asyncio.to_thread(
+        res = await asyncio.to_thread(
             pdf_prep_service.run_fix_job,
             source_job_id=body.source_job_id,
             file_indices=body.file_indices,
@@ -1202,7 +1320,25 @@ async def pdf_prep_fix(body: PdfPrepFixRequest) -> Dict[str, Any]:
             min_line_mm=body.min_line_mm,
             strip_redundant_clips=body.strip_redundant_clips,
         )
+        if body.notify_telegram_chat_id is not None and res.get("job_id"):
+            delivery = telegram_bridge.enqueue_job_delivery(
+                res["job_id"],
+                body.notify_telegram_chat_id,
+                note=body.notify_note,
+                source="web_async",
+                title="PDF Ustasi (Krivoy)",
+            )
+            res["telegram_delivery_id"] = delivery["delivery_id"]
+        return res
     except Exception as e:
+        if body.notify_telegram_chat_id is not None:
+            telegram_bridge.enqueue_error_notice(
+                body.notify_telegram_chat_id,
+                title="PDF Ustasi (Krivoy)",
+                error=str(e),
+                note=body.notify_note,
+                source="web_async",
+            )
         raise HTTPException(status_code=400, detail=str(e))
 
 
@@ -1230,6 +1366,8 @@ class VdpRunRequest(BaseModel):
     qty_column: Optional[str] = None
     name_column: Optional[str] = None
     convert_to_curves: bool = False
+    notify_telegram_chat_id: Optional[int] = None
+    notify_note: str = ""
 
 
 @app.get("/api/vdp/fonts", dependencies=[Depends(require_auth)])
@@ -1307,8 +1445,13 @@ async def vdp_preview_row(body: VdpPreviewRowRequest) -> Dict[str, Any]:
 
 @app.post("/api/vdp/run", dependencies=[Depends(require_auth)])
 async def vdp_run(body: VdpRunRequest) -> Dict[str, Any]:
+    if body.notify_telegram_chat_id is not None and not telegram_bridge.is_valid_recipient(body.notify_telegram_chat_id):
+        raise HTTPException(
+            status_code=400,
+            detail="Tanlangan Telegram qabul qiluvchi topilmadi. Avval botga /start yuboring.",
+        )
     try:
-        return await asyncio.to_thread(
+        res = await asyncio.to_thread(
             vdp_service.run_vdp_job,
             source_job_id=body.source_job_id,
             fields=body.fields,
@@ -1319,7 +1462,25 @@ async def vdp_run(body: VdpRunRequest) -> Dict[str, Any]:
             name_column=body.name_column,
             convert_to_curves=body.convert_to_curves,
         )
+        if body.notify_telegram_chat_id is not None and res.get("job_id"):
+            delivery = telegram_bridge.enqueue_job_delivery(
+                res["job_id"],
+                body.notify_telegram_chat_id,
+                note=body.notify_note,
+                source="web_async",
+                title="Razmer & Shtrixkod (VDP)",
+            )
+            res["telegram_delivery_id"] = delivery["delivery_id"]
+        return res
     except Exception as e:
+        if body.notify_telegram_chat_id is not None:
+            telegram_bridge.enqueue_error_notice(
+                body.notify_telegram_chat_id,
+                title="Razmer & Shtrixkod (VDP)",
+                error=str(e),
+                note=body.notify_note,
+                source="web_async",
+            )
         raise HTTPException(status_code=400, detail=str(e))
 
 
@@ -1794,12 +1955,15 @@ async def ai_design_generate_start(
     source_filename: Optional[str] = Form(None),
     model: Optional[str] = Form(None),
     auto_route_skills: bool = Form(True),
+    notify_telegram_chat_id: Optional[str] = Form(None),
+    notify_note: str = Form(""),
     files: Optional[List[UploadFile]] = File(None),
 ) -> Dict[str, Any]:
     """Start generation in the background; poll /generate/runs/{run_id} for live logs."""
     try:
         if not prompt.strip():
             raise ValueError("Dizayn topshirig'ini (prompt) kiriting.")
+        tg_chat_id = _parse_optional_chat_id(notify_telegram_chat_id)
         uploaded_files: List[tuple[str, bytes]] = []
         for f in (files or []):
             if f.filename:
@@ -1816,6 +1980,8 @@ async def ai_design_generate_start(
             source_filename=source_filename,
             model=model,
             auto_route_skills=auto_route_skills,
+            notify_telegram_chat_id=tg_chat_id,
+            notify_note=notify_note,
         )
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -1826,12 +1992,15 @@ async def ai_design_refine_start(
     job_id: str,
     prompt: str = Form(...),
     model: Optional[str] = Form(None),
+    notify_telegram_chat_id: Optional[str] = Form(None),
+    notify_note: str = Form(""),
     files: Optional[List[UploadFile]] = File(None),
 ) -> Dict[str, Any]:
     """Follow-up change to a finished design; poll it through /generate/runs/{run_id}."""
     try:
         if not prompt.strip():
             raise ValueError("Qanday o'zgartirish kerakligini yozing.")
+        tg_chat_id = _parse_optional_chat_id(notify_telegram_chat_id)
         uploaded_files: List[tuple[str, bytes]] = []
         for f in (files or []):
             if f.filename:
@@ -1842,6 +2011,8 @@ async def ai_design_refine_start(
             prompt=prompt,
             model=model,
             uploaded_files=uploaded_files,
+            notify_telegram_chat_id=tg_chat_id,
+            notify_note=notify_note,
         )
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))

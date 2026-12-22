@@ -16,6 +16,7 @@ SELA_TEMPLATES_DIR = DATA_DIR / "sela_templates"
 SELA_SET_DIR = DATA_DIR / "sela_set"
 FONTS_DIR = DATA_DIR / "fonts"
 JOBS_DIR = DATA_DIR / "jobs"
+TG_BRIDGE_DIR = DATA_DIR / "tg_bridge"
 
 # Claude Code & VectorCraft persistent directories (stored in /app/data volume)
 TOOLS_DIR = DATA_DIR / "tools"
@@ -49,6 +50,7 @@ for _d in (
     SELA_SET_DIR,
     FONTS_DIR,
     JOBS_DIR,
+    TG_BRIDGE_DIR,
     TOOLS_DIR,
     TOOLS_BIN_DIR,
     CLAUDE_HOME_DIR,

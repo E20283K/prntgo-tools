@@ -15,6 +15,7 @@ from aiogram.types import BotCommand
 from app.config import TELEGRAM_BOT_TOKEN
 from bot.handlers import WhitelistMiddleware, router
 from bot.handlers_prepress import prepress_router
+from bot.outbox_worker import run_outbox_loop
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("printhub.bot")
@@ -57,7 +58,16 @@ async def main() -> None:
         logger.warning("Bot buyruqlarini o'rnatishda xatolik: %s", exc)
 
     logger.info("PrintHub Telegram Bot ishga tushmoqda...")
-    await dp.start_polling(bot)
+    stop_event = asyncio.Event()
+    outbox_task = asyncio.create_task(run_outbox_loop(bot, stop_event))
+    try:
+        await dp.start_polling(bot)
+    finally:
+        stop_event.set()
+        try:
+            await asyncio.wait_for(outbox_task, timeout=5.0)
+        except Exception:
+            outbox_task.cancel()
 
 
 if __name__ == "__main__":

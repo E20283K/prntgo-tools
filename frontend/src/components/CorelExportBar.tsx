@@ -12,6 +12,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
+import { TelegramSendButton } from "@/components/TelegramControls"
 import { jobCdrBundleUrl, standaloneCdrConverterUrl } from "@/lib/api"
 
 export interface CorelVersionChoice {
@@ -200,6 +201,14 @@ export function CorelExportBar({
             <FileCode2 className="size-3.5" />
             <span>Universal CDR Skript</span>
           </Button>
+
+          {/* 1-Click Send Job Result to Telegram Bot */}
+          <TelegramSendButton
+            jobId={jobId}
+            label="Telegram'ga yuborish"
+            size="sm"
+            variant="outline"
+          />
         </div>
       </div>
 

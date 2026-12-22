@@ -31,6 +31,7 @@ import {
 import { toast } from "sonner"
 
 import { PdfPreview } from "@/components/PdfPreview"
+import { TelegramTerminalSendButton } from "@/components/TelegramControls"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -1008,6 +1009,10 @@ export function ClaudeTerminal({
                             Krivoy
                           </Button>
                         </>
+                      )}
+
+                      {(item.ext === ".pdf" || item.ext === ".vectorcraft") && (
+                        <TelegramTerminalSendButton filename={item.filename} />
                       )}
 
                       <Badge

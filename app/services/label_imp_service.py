@@ -16,6 +16,7 @@ import pymupdf
 
 from app.config import ENGINES_DIR, GEARS_JSON_PATH
 from app.jobs import bundle_job_outputs_zip, create_job, get_job_output_file, save_job_meta
+from app.telegram_bridge import enqueue_error_notice, enqueue_job_delivery, is_valid_recipient
 from engines.pdf_prep.gs_runner import get_ghostscript_info
 
 _LABEL_IMP_DIR = str(ENGINES_DIR / "label_imp")
@@ -645,6 +646,13 @@ def _prune_old_runs(max_age_sec: float = 3600.0, max_entries: int = 50) -> None:
 
 def start_label_imposition_run(**kwargs: Any) -> Dict[str, Any]:
     """Start label imposition in a background thread and return a pollable run_id."""
+    notify_telegram_chat_id = kwargs.pop("notify_telegram_chat_id", None)
+    notify_note = str(kwargs.pop("notify_note", "") or "")
+    if notify_telegram_chat_id is not None and not is_valid_recipient(notify_telegram_chat_id):
+        raise ValueError(
+            "Tanlangan Telegram qabul qiluvchi topilmadi. Avval botga /start yuboring."
+        )
+
     uploaded_files = kwargs.get("uploaded_files") or []
     from_job_id = kwargs.get("from_job_id")
     from_filename = kwargs.get("from_filename")
@@ -667,6 +675,7 @@ def start_label_imposition_run(**kwargs: Any) -> Dict[str, Any]:
         "updated_at": now,
         "result": None,
         "error": None,
+        "telegram_delivery_id": None,
     }
     with _LABEL_IMP_RUNS_LOCK:
         _prune_old_runs()
@@ -688,6 +697,19 @@ def start_label_imposition_run(**kwargs: Any) -> Dict[str, Any]:
     def _worker() -> None:
         try:
             res = run_label_imposition_job(**kwargs, progress_callback=_on_progress)
+            tg_delivery_id: Optional[str] = None
+            if notify_telegram_chat_id is not None and res.get("job_id"):
+                try:
+                    delivery = enqueue_job_delivery(
+                        res["job_id"],
+                        notify_telegram_chat_id,
+                        note=notify_note,
+                        source="web_async",
+                        title="Val Montaji",
+                    )
+                    tg_delivery_id = delivery["delivery_id"]
+                except Exception:
+                    pass
             with _LABEL_IMP_RUNS_LOCK:
                 rec = _LABEL_IMP_RUNS.get(run_id)
                 if rec is not None:
@@ -696,8 +718,17 @@ def start_label_imposition_run(**kwargs: Any) -> Dict[str, Any]:
                     rec["current"] = rec["total"]
                     rec["message"] = "Montaj muvaffaqiyatli yakunlandi!"
                     rec["result"] = res
+                    rec["telegram_delivery_id"] = tg_delivery_id
                     rec["updated_at"] = time.time()
         except Exception as exc:
+            if notify_telegram_chat_id is not None:
+                enqueue_error_notice(
+                    notify_telegram_chat_id,
+                    title="Val Montaji",
+                    error=str(exc),
+                    note=notify_note,
+                    source="web_async",
+                )
             with _LABEL_IMP_RUNS_LOCK:
                 rec = _LABEL_IMP_RUNS.get(run_id)
                 if rec is not None:
@@ -731,4 +762,5 @@ def get_label_imposition_run(run_id: str) -> Dict[str, Any]:
             "elapsed_sec": round(max(0.0, elapsed), 1),
             "result": rec["result"],
             "error": rec["error"],
+            "telegram_delivery_id": rec.get("telegram_delivery_id"),
         }

@@ -41,6 +41,8 @@ import { toast } from "sonner"
 import { ClaudeTerminal } from "@/components/ClaudeTerminal"
 import { CorelExportBar, useCorelSettings } from "@/components/CorelExportBar"
 import { PdfPreview } from "@/components/PdfPreview"
+import { useTelegram } from "@/components/TelegramContext"
+import { TelegramNotifyToggle } from "@/components/TelegramControls"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -213,6 +215,8 @@ export function AiDesignTab({
   const [subTab, setSubTab] = useState<string>("terminal")
   const [status, setStatus] = useState<AiDesignStatusResponse | null>(null)
   const [statusLoading, setStatusLoading] = useState(false)
+  const telegram = useTelegram()
+  const [notifyTelegram, setNotifyTelegram] = useState(false)
 
   // Skills & Assets catalog
   const [skills, setSkills] = useState<AiSkillSummary[]>([])
@@ -759,12 +763,19 @@ export function AiDesignTab({
         fd.append("source_filename", sourceFilename)
       }
       inputFiles.forEach((f) => fd.append("files", f))
+    if (notifyTelegram && telegram.selectedChatId) {
+      fd.append("notify_telegram_chat_id", String(telegram.selectedChatId))
+    }
 
     await runDesignJob("/api/ai-design/generate/start", fd, (next) => {
       setResult(next)
       setVersions([next])
       setActivePdfFile(next.pdf_file ?? null)
-      toast.success("Dizayn muvaffaqiyatli generatsiya qilindi!")
+      toast.success(
+        notifyTelegram && telegram.selectedRecipient
+          ? `Dizayn tayyor va ${telegram.selectedRecipient.name} Telegram'iga yuborildi!`
+          : "Dizayn muvaffaqiyatli generatsiya qilindi!"
+      )
     })
   }
 
@@ -777,6 +788,9 @@ export function AiDesignTab({
     const fd = new FormData()
     fd.append("prompt", refineText.trim())
     refineFiles.forEach((f) => fd.append("files", f))
+    if (notifyTelegram && telegram.selectedChatId) {
+      fd.append("notify_telegram_chat_id", String(telegram.selectedChatId))
+    }
     await runDesignJob(
       `/api/ai-design/jobs/${encodeURIComponent(result.job_id)}/refine/start`,
       fd,
@@ -786,7 +800,11 @@ export function AiDesignTab({
         setActivePdfFile(next.pdf_file ?? null)
         setRefineText("")
         setRefineFiles([])
-        toast.success("O'zgartirish kiritildi!")
+        toast.success(
+          notifyTelegram && telegram.selectedRecipient
+            ? `O'zgartirish kiritildi va ${telegram.selectedRecipient.name} Telegram'iga yuborildi!`
+            : "O'zgartirish kiritildi!"
+        )
       }
     )
   }
@@ -1306,6 +1324,12 @@ export function AiDesignTab({
                     </div>
                   )}
                 </div>
+
+                <TelegramNotifyToggle
+                  id="ai-design-notify-tg"
+                  checked={notifyTelegram}
+                  onCheckedChange={setNotifyTelegram}
+                />
 
                 <div className="flex gap-2">
                   <Button
@@ -1927,6 +1951,13 @@ export function AiDesignTab({
                           ))}
                         </div>
                       )}
+
+                      <TelegramNotifyToggle
+                        id="ai-refine-notify-tg"
+                        compact
+                        checked={notifyTelegram}
+                        onCheckedChange={setNotifyTelegram}
+                      />
 
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <label className="cursor-pointer text-xs text-muted-foreground underline">

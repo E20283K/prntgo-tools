@@ -17,6 +17,8 @@ import { ProofTab } from "@/components/ProofTab"
 import { RecentJobsSheet } from "@/components/RecentJobsSheet"
 import { ResizerTab } from "@/components/ResizerTab"
 import { SelaTab } from "@/components/SelaTab"
+import { TelegramProvider } from "@/components/TelegramContext"
+import { TelegramHeaderControl } from "@/components/TelegramControls"
 import { VdpTab } from "@/components/VdpTab"
 import { VectorCraftTab } from "@/components/VectorCraftTab"
 import { Separator } from "@/components/ui/separator"
@@ -170,7 +172,8 @@ export default function App() {
   return (
     <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
       <TooltipProvider>
-        <SidebarProvider>
+        <TelegramProvider ready={appReady}>
+          <SidebarProvider>
           <AppSidebar
             activeTab={activeTab}
             onSelectTab={setActiveTab}
@@ -188,6 +191,7 @@ export default function App() {
                 </span>
               </div>
               <div className="flex items-center gap-2">
+                <TelegramHeaderControl />
                 <RecentJobsSheet
                   ready={appReady}
                   onSendToLabelImp={handleSendToLabelImp}
@@ -392,6 +396,7 @@ export default function App() {
           />
           <Toaster position="bottom-right" richColors />
         </SidebarProvider>
+        </TelegramProvider>
       </TooltipProvider>
     </ThemeProvider>
   )

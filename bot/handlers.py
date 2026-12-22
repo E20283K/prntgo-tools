@@ -30,6 +30,7 @@ from app.config import PUBLIC_URL, get_allowed_telegram_ids
 from app.corel_converter import build_cdr_bundle_zip
 from app.jobs import get_job_output_file
 from app.services import claude_design_service, label_imp_service, print_imp_service, sela_service
+from app.telegram_bridge import consume_link_token, remove_recipient, upsert_recipient
 from bot.delivery import build_next_steps_kb, send_job_outputs
 from bot.file_collector import cancel_user_timer, collect_document_into_batch
 from bot.handoff_store import register_handoff, resolve_handoff
@@ -50,6 +51,36 @@ router = Router()
 # ---------------------------------------------------------------------------
 # Access Control Middleware (ALLOWED_TELEGRAM_IDS)
 # ---------------------------------------------------------------------------
+def _user_display_name(user: Any) -> str:
+    if not user:
+        return "Foydalanuvchi"
+    full = getattr(user, "full_name", None)
+    if full:
+        return str(full).strip()
+    parts = [getattr(user, "first_name", "") or "", getattr(user, "last_name", "") or ""]
+    joined = " ".join(p.strip() for p in parts if p and p.strip())
+    return joined or getattr(user, "username", None) or f"ID {getattr(user, 'id', '')}"
+
+
+def _record_private_recipient(event: TelegramObject, user: Any) -> None:
+    chat = None
+    if isinstance(event, Message):
+        chat = event.chat
+    elif isinstance(event, CallbackQuery) and event.message:
+        chat = event.message.chat
+    if not chat or getattr(chat, "type", "") != "private":
+        return
+    try:
+        upsert_recipient(
+            chat.id,
+            name=_user_display_name(user),
+            username=getattr(user, "username", "") or "",
+            chat_type="private",
+        )
+    except Exception:
+        pass
+
+
 class WhitelistMiddleware(BaseMiddleware):
     async def __call__(
         self,
@@ -58,11 +89,10 @@ class WhitelistMiddleware(BaseMiddleware):
         data: Dict[str, Any],
     ) -> Any:
         allowed = get_allowed_telegram_ids()
-        if not allowed:
-            return await handler(event, data)
-
         user = data.get("event_from_user")
-        if user and user.id in allowed:
+        if not allowed or (user and user.id in allowed):
+            if user:
+                _record_private_recipient(event, user)
             return await handler(event, data)
 
         uid = user.id if user else "noma'lum"
@@ -228,6 +258,45 @@ async def cmd_start(message: Message, state: FSMContext) -> None:
         _cleanup_ai_staging(message.from_user.id)
         cancel_user_timer(message.from_user.id)
     await state.clear()
+
+    # Handle 1-click Web -> Bot deep-link: /start link_<token>
+    raw_text = (message.text or "").strip()
+    parts = raw_text.split(maxsplit=1)
+    start_arg = parts[1].strip() if len(parts) > 1 else ""
+    if start_arg.startswith("link_"):
+        token = start_arg[len("link_") :].strip()
+        rec = consume_link_token(
+            token,
+            chat_id=message.chat.id,
+            name=(
+                message.chat.title
+                if message.chat.type in ("group", "supergroup") and message.chat.title
+                else _user_display_name(message.from_user)
+            ),
+            username=(
+                getattr(message.chat, "username", "")
+                if message.chat.type in ("group", "supergroup")
+                else getattr(message.from_user, "username", "")
+            )
+            or "",
+            chat_type=message.chat.type,
+            linked_by=message.from_user.id if message.from_user else None,
+        )
+        if rec:
+            await message.answer(
+                f"✅ <b>Telegram hisobingiz PrintGoo Web ilovasiga ulandi!</b>\n"
+                f"👤 Profil: <b>{html.escape(str(rec['name']))}</b>\n\n"
+                f"Endi kompyuterda berilgan topshiriqlar natijasi to'g'ridan-to'g'ri shu botga keladi.",
+                reply_markup=main_menu_kb(),
+            )
+            return
+        await message.answer(
+            "ℹ️ Ulash kodi muddati tugagan, lekin profilingiz avtomatik ro'yxatga olindi. "
+            "Web ilovada sahifani yangilab o'z ismingizni tanlashingiz mumkin.",
+            reply_markup=main_menu_kb(),
+        )
+        return
+
     await message.answer(
         "👋 <b>PrintGoo Poligrafiya Botiga xush kelibsiz!</b>\n\n"
         "📎 Barcha bo'limlar <b>bir nechta PDF (albom, ketma-ket forward yoki ZIP)</b> yuklashni qo'llab-quvvatlaydi.\n\n"
@@ -256,6 +325,42 @@ async def cmd_cancel(message: Message, state: FSMContext) -> None:
         "❌ Joriy amal bekor qilindi. Kerakli bo'limni tanlang:",
         reply_markup=main_menu_kb(),
     )
+
+
+@router.message(Command("link_group"))
+async def cmd_link_group(message: Message) -> None:
+    if message.chat.type not in ("group", "supergroup"):
+        await message.answer(
+            "👥 Ishchi guruhni ulash uchun botni o'sha Telegram guruhga qo'shing va guruh ichida "
+            "<code>/link_group</code> buyrug'ini yuboring."
+        )
+        return
+    title = (message.chat.title or f"Guruh {message.chat.id}").strip()
+    upsert_recipient(
+        message.chat.id,
+        name=title,
+        username=getattr(message.chat, "username", "") or "",
+        chat_type=message.chat.type,
+        linked_by=message.from_user.id if message.from_user else None,
+        force=True,
+    )
+    await message.answer(
+        f"✅ <b>{html.escape(title)}</b> guruhi PrintGoo Web qabul qiluvchilar ro'yxatiga qo'shildi!\n"
+        f"Endi kompyuterdan tayyor natijalarni to'g'ridan-to'g'ri shu guruhga yuborish mumkin.\n"
+        f"<i>(Uzish uchun: /unlink_group)</i>"
+    )
+
+
+@router.message(Command("unlink_group"))
+async def cmd_unlink_group(message: Message) -> None:
+    if message.chat.type not in ("group", "supergroup"):
+        await message.answer("Bu buyruq faqat guruh ichida ishlaydi.")
+        return
+    removed = remove_recipient(message.chat.id)
+    if removed:
+        await message.answer("✅ Ushbu guruh Web qabul qiluvchilar ro'yxatidan olib tashlandi.")
+    else:
+        await message.answer("ℹ️ Ushbu guruh ro'yxatda topilmadi.")
 
 
 @router.message(Command("proof", "blank"))

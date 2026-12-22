@@ -1115,5 +1115,51 @@ export interface ProofRunResponse {
   zip_file?: string | null
 }
 
+// ---------------------------------------------------------------------------
+// Telegram Bot Bridge (Web -> Telegram Delivery)
+// ---------------------------------------------------------------------------
+export interface TelegramRecipient {
+  chat_id: number
+  name: string
+  username: string
+  chat_type: "private" | "group" | "supergroup" | string
+  last_seen_at?: number
+}
+
+export interface TelegramStatusResponse {
+  bot_online: boolean
+  bot_username: string
+  bot_name: string
+  updated_at?: number | null
+  recipients: TelegramRecipient[]
+}
+
+export interface TelegramLinkTokenResponse {
+  token: string
+  deep_link_url: string
+  bot_username: string
+  bot_online: boolean
+  expires_at: number
+}
+
+export interface TelegramLinkCheckResponse {
+  token: string
+  linked: boolean
+  expired: boolean
+  recipient?: TelegramRecipient | null
+}
+
+export interface TelegramDeliveryResponse {
+  delivery_id: string
+  status: "pending" | "processing" | "done" | "failed"
+  kind?: string
+  chat_id?: number
+  recipient_name?: string
+  job_id?: string | null
+  created_at?: number
+  finished_at?: number | null
+  error?: string | null
+}
+
 
 
