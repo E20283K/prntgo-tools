@@ -45,7 +45,7 @@ from app.corel_converter import (
     build_cdr_bundle_zip,
     build_standalone_converter_zip,
 )
-from app.jobs import cleanup_old_jobs, get_job_output_file
+from app.jobs import cleanup_old_jobs, delete_job, get_job_output_file, list_recent_jobs
 from app.services import (
     bleed_dieline_service,
     claude_design_service,
@@ -219,6 +219,22 @@ async def render_pdf_page_endpoint(
             page,
             dpi,
         )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/jobs/recent", dependencies=[Depends(require_auth)])
+def get_recent_jobs(limit: int = Query(30, ge=1, le=100)) -> Dict[str, Any]:
+    return {"jobs": list_recent_jobs(limit=limit)}
+
+
+@app.delete("/api/jobs/{job_id}", dependencies=[Depends(require_auth)])
+def remove_job(job_id: str) -> Dict[str, Any]:
+    try:
+        delete_job(job_id)
+        return {"deleted": job_id}
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -537,6 +553,10 @@ async def label_imp_preview(
     max_cylinder_width_mm: float = Form(0.0),
     design_index: Optional[str] = Form(None),
     selected_indices_json: Optional[str] = Form(None),
+    convert_to_curves: bool = Form(False),
+    fix_hairlines: bool = Form(False),
+    min_line_mm: float = Form(0.15),
+    strip_redundant_clips: bool = Form(False),
 ) -> Response:
     try:
         uploaded: List[tuple[str, bytes]] = []
@@ -573,6 +593,10 @@ async def label_imp_preview(
             max_cylinder_width_mm=max_cylinder_width_mm,
             design_index=d_idx,
             selected_indices=sel_indices,
+            convert_to_curves=convert_to_curves,
+            fix_hairlines=fix_hairlines,
+            min_line_mm=min_line_mm,
+            strip_redundant_clips=strip_redundant_clips,
         )
         return Response(
             content=pdf_bytes,
@@ -609,6 +633,10 @@ async def label_imp_run(
     export_svg: bool = Form(False),
     export_eps: bool = Form(False),
     selected_indices_json: Optional[str] = Form(None),
+    convert_to_curves: bool = Form(False),
+    fix_hairlines: bool = Form(False),
+    min_line_mm: float = Form(0.15),
+    strip_redundant_clips: bool = Form(False),
 ) -> Dict[str, Any]:
     try:
         uploaded: List[tuple[str, bytes]] = []
@@ -645,6 +673,10 @@ async def label_imp_run(
             export_svg=export_svg,
             export_eps=export_eps,
             selected_indices=sel_indices,
+            convert_to_curves=convert_to_curves,
+            fix_hairlines=fix_hairlines,
+            min_line_mm=min_line_mm,
+            strip_redundant_clips=strip_redundant_clips,
         )
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -673,6 +705,10 @@ async def label_imp_run_start(
     export_svg: bool = Form(False),
     export_eps: bool = Form(False),
     selected_indices_json: Optional[str] = Form(None),
+    convert_to_curves: bool = Form(False),
+    fix_hairlines: bool = Form(False),
+    min_line_mm: float = Form(0.15),
+    strip_redundant_clips: bool = Form(False),
 ) -> Dict[str, Any]:
     """Start label imposition in background; poll /api/label-imp/runs/{run_id} for live progress."""
     try:
@@ -709,6 +745,10 @@ async def label_imp_run_start(
             export_svg=export_svg,
             export_eps=export_eps,
             selected_indices=sel_indices,
+            convert_to_curves=convert_to_curves,
+            fix_hairlines=fix_hairlines,
+            min_line_mm=min_line_mm,
+            strip_redundant_clips=strip_redundant_clips,
         )
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -727,7 +767,10 @@ def label_imp_run_status(run_id: str) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 @app.get("/api/print-imp/presets", dependencies=[Depends(require_auth)])
 def print_imp_presets() -> Dict[str, Any]:
-    return {"presets": print_imp_service.PRESETS}
+    return {
+        "presets": print_imp_service.PRESETS,
+        "ghostscript": print_imp_service.get_ghostscript_info(),
+    }
 
 
 @app.post("/api/print-imp/preflight", dependencies=[Depends(require_auth)])
@@ -803,6 +846,11 @@ async def print_imp_run(
     strategy: str = Form("smart"),
     max_overprint_pct: float = Form(10.0),
     fill_dir: str = Form("col"),
+    convert_to_curves: bool = Form(False),
+    force_pure_black_k100: bool = Form(False),
+    fix_hairlines: bool = Form(False),
+    min_line_mm: float = Form(0.15),
+    strip_redundant_clips: bool = Form(False),
 ) -> Dict[str, Any]:
     try:
         fronts: List[tuple[str, bytes]] = []
@@ -861,6 +909,11 @@ async def print_imp_run(
             strategy=strategy,
             max_overprint_pct=max_overprint_pct,
             fill_dir=fill_dir,
+            convert_to_curves=convert_to_curves,
+            force_pure_black_k100=force_pure_black_k100,
+            fix_hairlines=fix_hairlines,
+            min_line_mm=min_line_mm,
+            strip_redundant_clips=strip_redundant_clips,
         )
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))

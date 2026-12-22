@@ -5,6 +5,7 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  CheckSquare,
   CircleDot,
   Crop,
   Crosshair,
@@ -24,6 +25,7 @@ import {
   Scissors,
   Search,
   Sparkles,
+  Square,
   Trash2,
   UploadCloud,
   Wrench,
@@ -666,6 +668,12 @@ export function ExtractorTab({
     )
   }
 
+  function updateCandidateLabel(id: string, nextLabel: string) {
+    setCandidates((prev) =>
+      prev.map((c) => (c.id === id ? { ...c, label: nextLabel } : c))
+    )
+  }
+
   function removeCandidate(id: string) {
     setCandidates((prev) => prev.filter((c) => c.id !== id))
     if (focusedId === id) {
@@ -1249,26 +1257,52 @@ export function ExtractorTab({
           {/* Right Column: Candidate List, Dimension Fine-Tuning & Vector Surgical Controls */}
           <Card className="xl:col-span-4">
             <CardHeader className="pb-3">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <CardTitle className="text-sm">
                   3. Topilgan obyektlar ({selectedCandidates.length}/
                   {candidates.length})
                 </CardTitle>
-                <div className="flex gap-1">
+                <div className="flex items-center gap-1">
+                  {(() => {
+                    const allSelected =
+                      candidates.length > 0 &&
+                      selectedCandidates.length === candidates.length
+                    return (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        disabled={candidates.length === 0}
+                        title={
+                          allSelected
+                            ? "Barcha belgilashlarni olib tashlash"
+                            : "Barcha obyektlarni belgilash"
+                        }
+                        onClick={() =>
+                          setCandidates((prev) =>
+                            prev.map((c) => ({ ...c, selected: !allSelected }))
+                          )
+                        }
+                      >
+                        {allSelected ? (
+                          <>
+                            <Square className="size-3" />
+                            <span>Yechish</span>
+                          </>
+                        ) : (
+                          <>
+                            <CheckSquare className="size-3" />
+                            <span>Barchasi</span>
+                          </>
+                        )}
+                      </Button>
+                    )
+                  })()}
                   <Button
+                    type="button"
                     variant="ghost"
                     size="xs"
-                    onClick={() =>
-                      setCandidates((prev) =>
-                        prev.map((c) => ({ ...c, selected: true }))
-                      )
-                    }
-                  >
-                    Barchasi
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="xs"
+                    disabled={candidates.length === 0}
                     onClick={() =>
                       setCandidates((prev) =>
                         prev.map((c) => ({
@@ -1280,6 +1314,47 @@ export function ExtractorTab({
                   >
                     Faqat dizayn
                   </Button>
+                  {(inspectData?.page_count ?? 1) > 1 && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      disabled={pageCandidates.length === 0}
+                      title="Faqat joriy sahifadagi obyektlarni belgilash"
+                      onClick={() =>
+                        setCandidates((prev) =>
+                          prev.map((c) => ({
+                            ...c,
+                            selected: c.page_index === activePageIndex,
+                          }))
+                        )
+                      }
+                    >
+                      Shu bet ({pageCandidates.length})
+                    </Button>
+                  )}
+                  {focusedCandidate && candidates.length > 1 && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      title={`Faqat ${focusedCandidate.width_mm}×${focusedCandidate.height_mm} mm (±1.5 mm) o'lchamdagilarni belgilash`}
+                      onClick={() => {
+                        const fw = focusedCandidate.width_mm
+                        const fh = focusedCandidate.height_mm
+                        setCandidates((prev) =>
+                          prev.map((c) => ({
+                            ...c,
+                            selected:
+                              Math.abs(c.width_mm - fw) <= 1.5 &&
+                              Math.abs(c.height_mm - fh) <= 1.5,
+                          }))
+                        )
+                      }}
+                    >
+                      Shu o'lcham
+                    </Button>
+                  )}
                 </div>
               </div>
               <CardDescription className="text-xs">
@@ -1395,10 +1470,23 @@ export function ExtractorTab({
               {focusedCandidate && (
                 <div className="rounded-lg border bg-muted/30 p-3 space-y-2.5">
                   <div className="flex items-center justify-between text-xs font-medium">
-                    <span>Tanlangan ramka o'lchamini sozlash:</span>
+                    <span>Tanlangan ramkani sozlash:</span>
                     <Badge variant="outline" className="text-[10px]">
-                      {focusedCandidate.label}
+                      {focusedCandidate.page_index + 1}-bet
                     </Badge>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[10px] text-muted-foreground">
+                      Chiquvchi obyekt nomi
+                    </Label>
+                    <Input
+                      type="text"
+                      className="h-8 text-xs"
+                      value={focusedCandidate.label}
+                      onChange={(e) =>
+                        updateCandidateLabel(focusedCandidate.id, e.target.value)
+                      }
+                    />
                   </div>
                   <div className="grid grid-cols-4 gap-2">
                     <div className="space-y-1">

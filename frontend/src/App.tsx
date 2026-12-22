@@ -14,6 +14,7 @@ import { ModeToggle } from "@/components/ModeToggle"
 import { PdfPrepTab } from "@/components/PdfPrepTab"
 import { PrintImpTab } from "@/components/PrintImpTab"
 import { ProofTab } from "@/components/ProofTab"
+import { RecentJobsSheet } from "@/components/RecentJobsSheet"
 import { ResizerTab } from "@/components/ResizerTab"
 import { SelaTab } from "@/components/SelaTab"
 import { VdpTab } from "@/components/VdpTab"
@@ -186,7 +187,17 @@ export default function App() {
                   {TAB_TITLES[activeTab]}
                 </span>
               </div>
-              <ModeToggle />
+              <div className="flex items-center gap-2">
+                <RecentJobsSheet
+                  ready={appReady}
+                  onSendToLabelImp={handleSendToLabelImp}
+                  onSendToPrintImp={handleSendToPrintImp}
+                  onSendToExtractor={handleSendToExtractor}
+                  onSendToPdfPrep={handleSendToPdfPrep}
+                  onSendToProof={handleSendToProof}
+                />
+                <ModeToggle />
+              </div>
             </header>
 
             <main

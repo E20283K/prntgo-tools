@@ -256,6 +256,34 @@ export interface LabelInspectDesign {
 
 export interface LabelInspectResponse {
   designs: LabelInspectDesign[]
+  ghostscript?: {
+    available: boolean
+    path?: string | null
+    version?: string | null
+  }
+  fonts_count?: number
+  font_names?: string[]
+  unembedded_fonts?: string[]
+}
+
+export interface RecentJobPdfFile {
+  filename: string
+  size_kb: number
+}
+
+export interface RecentJobItem {
+  job_id: string
+  tool: string
+  created_at: number
+  primary_file?: string | null
+  pdf_files: RecentJobPdfFile[]
+  pdf_count: number
+  zip_file?: string | null
+  summary: string
+}
+
+export interface RecentJobsResponse {
+  jobs: RecentJobItem[]
 }
 
 export interface OutputFileItem {
@@ -282,6 +310,9 @@ export interface LabelRunResponse {
   output_files: OutputFileItem[]
   zip_file?: string | null
   designs: LabelRunDesign[]
+  converted_to_curves?: boolean
+  prepress_cleaned?: boolean
+  output_fonts_count?: number
 }
 
 export interface LabelRunStatusResponse {
@@ -312,6 +343,11 @@ export interface PrintPreset {
 
 export interface PrintPresetsResponse {
   presets: Record<string, PrintPreset>
+  ghostscript?: {
+    available: boolean
+    path?: string | null
+    version?: string | null
+  }
 }
 
 export interface PrintPreflightIssue {
@@ -340,6 +376,9 @@ export interface PrintRunResponse {
   calculated_sheets: number
   output_files: OutputFileItem[]
   zip_file?: string | null
+  converted_to_curves?: boolean
+  prepress_cleaned?: boolean
+  output_fonts_count?: number
 }
 
 export interface GearItem {

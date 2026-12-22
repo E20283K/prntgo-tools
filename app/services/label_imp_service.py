@@ -16,6 +16,7 @@ import pymupdf
 
 from app.config import ENGINES_DIR, GEARS_JSON_PATH
 from app.jobs import bundle_job_outputs_zip, create_job, get_job_output_file, save_job_meta
+from engines.pdf_prep.gs_runner import get_ghostscript_info
 
 _LABEL_IMP_DIR = str(ENGINES_DIR / "label_imp")
 if _LABEL_IMP_DIR not in sys.path:
@@ -146,6 +147,39 @@ def _resolve_handoff_paths(
     return resolved
 
 
+def _inspect_pdf_fonts(pdf_path: Path) -> Tuple[set[str], set[str]]:
+    """Returns `(all_font_names, unembedded_font_names)` across all pages of `pdf_path`."""
+    all_fonts: set[str] = set()
+    unembedded: set[str] = set()
+    doc = pymupdf.open(str(pdf_path))
+    try:
+        for page in doc:
+            for f in page.get_fonts(full=True):
+                ext = str(f[1] or "").strip().lower()
+                raw_name = str(f[3] or f[4] or "UnknownFont")
+                clean_name = raw_name.split("+", 1)[1] if "+" in raw_name else raw_name
+                all_fonts.add(clean_name)
+                if ext in ("", "n/a"):
+                    unembedded.add(clean_name)
+    finally:
+        doc.close()
+    return all_fonts, unembedded
+
+
+def _count_pdf_fonts(pdf_paths: List[Path]) -> int:
+    """Counts total unique live fonts remaining across output PDF files."""
+    remaining: set[str] = set()
+    for p in pdf_paths:
+        if p.suffix.lower() != ".pdf" or not p.is_file():
+            continue
+        try:
+            fonts, _ = _inspect_pdf_fonts(p)
+            remaining.update(fonts)
+        except Exception:
+            continue
+    return len(remaining)
+
+
 def inspect_pdf_sources(
     uploaded_files: Optional[List[Tuple[str, bytes]]] = None,
     from_job_id: Optional[str] = None,
@@ -158,6 +192,8 @@ def inspect_pdf_sources(
     """Inspect one or more uploaded PDFs and/or handoff PDF(s)."""
     all_items: List[Dict[str, Any]] = []
     filenames: List[str] = []
+    all_fonts: set[str] = set()
+    unembedded_fonts: set[str] = set()
 
     with tempfile.TemporaryDirectory() as td:
         tmp_dir = Path(td)
@@ -184,6 +220,12 @@ def inspect_pdf_sources(
                 custom_gear=custom_gear,
                 custom_copies=custom_copies,
             )
+            try:
+                f_all, f_unemb = _inspect_pdf_fonts(p)
+                all_fonts.update(f_all)
+                unembedded_fonts.update(f_unemb)
+            except Exception:
+                pass
             filenames.append(res["filename"])
             for item in res["designs"]:
                 item["index"] = len(all_items)
@@ -193,6 +235,10 @@ def inspect_pdf_sources(
         "filename": ", ".join(filenames),
         "design_count": len(all_items),
         "designs": all_items,
+        "ghostscript": get_ghostscript_info(),
+        "fonts_count": len(all_fonts),
+        "font_names": sorted(all_fonts),
+        "unembedded_fonts": sorted(unembedded_fonts),
     }
 
 
@@ -202,8 +248,8 @@ def _filter_designs_by_indices(
 ) -> List[Any]:
     if selected_indices is None:
         return all_designs
-    wanted = {int(i) for i in selected_indices}
-    filtered = [d for idx, d in enumerate(all_designs) if idx in wanted]
+    n = len(all_designs)
+    filtered = [all_designs[int(i)] for i in selected_indices if 0 <= int(i) < n]
     if not filtered:
         raise ValueError("Montaj uchun kamida bitta stiker qoldiring.")
     return filtered
@@ -230,6 +276,10 @@ def preview_label_imposition_pdf(
     max_cylinder_width_mm: float = 0.0,
     design_index: Optional[int] = None,
     selected_indices: Optional[List[int]] = None,
+    convert_to_curves: bool = False,
+    fix_hairlines: bool = False,
+    min_line_mm: float = 0.15,
+    strip_redundant_clips: bool = False,
 ) -> Tuple[bytes, int]:
     """
     Runs label imposition in a temporary directory and returns (pdf_bytes, page_count)
@@ -274,6 +324,10 @@ def preview_label_imposition_pdf(
             max_cylinder_width_mm=max_cylinder_width_mm,
             export_svg=False,
             export_eps=False,
+            convert_to_curves=bool(convert_to_curves),
+            fix_hairlines=bool(fix_hairlines),
+            min_line_mm=max(0.05, float(min_line_mm or 0.15)),
+            strip_redundant_clips=bool(strip_redundant_clips),
         )
 
         gm = _get_gear_manager()
@@ -393,6 +447,10 @@ def run_label_imposition_job(
     export_svg: bool = False,
     export_eps: bool = False,
     selected_indices: Optional[List[int]] = None,
+    convert_to_curves: bool = False,
+    fix_hairlines: bool = False,
+    min_line_mm: float = 0.15,
+    strip_redundant_clips: bool = False,
     progress_callback: Optional[Callable[[int, int, str], None]] = None,
 ) -> Dict[str, Any]:
     """Run Label Imposition on uploaded PDFs or directly on previous job output(s)."""
@@ -442,6 +500,10 @@ def run_label_imposition_job(
         max_cylinder_width_mm=max_cylinder_width_mm,
         export_svg=export_svg,
         export_eps=export_eps,
+        convert_to_curves=bool(convert_to_curves),
+        fix_hairlines=bool(fix_hairlines),
+        min_line_mm=max(0.05, float(min_line_mm or 0.15)),
+        strip_redundant_clips=bool(strip_redundant_clips),
     )
 
     gm = _get_gear_manager()
@@ -540,6 +602,8 @@ def run_label_imposition_job(
         zip_path = bundle_job_outputs_zip(job_id, [p.name for p in unique_outputs])
         zip_filename = zip_path.name
 
+    output_fonts_count = _count_pdf_fonts(unique_outputs)
+
     payload = {
         "job_id": job_id,
         "tool": "label_imp",
@@ -549,6 +613,9 @@ def run_label_imposition_job(
         "output_files": output_meta,
         "zip_file": zip_filename,
         "outputs": [p.name for p in unique_outputs],
+        "converted_to_curves": bool(convert_to_curves),
+        "prepress_cleaned": bool(convert_to_curves or fix_hairlines or strip_redundant_clips),
+        "output_fonts_count": output_fonts_count,
     }
     save_job_meta(job_id, payload)
     _report(100, 100, "Montaj muvaffaqiyatli yakunlandi!")

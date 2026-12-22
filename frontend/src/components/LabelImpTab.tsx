@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   AlertTriangle,
   Archive,
+  ArrowDown,
+  ArrowUp,
   CheckCircle2,
   Cylinder,
   Download,
@@ -9,11 +11,14 @@ import {
   FileUp,
   Link2,
   Loader2,
+  Minus,
   Play,
+  Plus,
   RefreshCw,
   RotateCcw,
   RotateCw,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   UploadCloud,
   Wrench,
@@ -98,6 +103,11 @@ const DEFAULT_SETTINGS = {
   separateColors: true,
   removeBorder: true,
   regmark: true,
+  prepressClean: false,
+  convertToCurves: true,
+  fixHairlines: true,
+  minLineMm: "0.15",
+  stripRedundantClips: true,
   gapMm: "5.0",
   maxWidthMm: "0",
   regStroke: "0.2",
@@ -113,6 +123,8 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
   const [dragOver, setDragOver] = useState(false)
   const [inspected, setInspected] = useState<LabelInspectDesign[]>([])
   const [selectedDesignIndex, setSelectedDesignIndex] = useState<number>(0)
+  const [designOrder, setDesignOrder] = useState<number[]>([])
+  const [columnRepeats, setColumnRepeats] = useState<Record<number, number>>({})
   const [excludedIndices, setExcludedIndices] = useState<number[]>([])
   const [showExcluded, setShowExcluded] = useState<boolean>(false)
 
@@ -137,6 +149,26 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
     DEFAULT_SETTINGS.removeBorder
   )
   const [regmark, setRegmark] = useState<boolean>(DEFAULT_SETTINGS.regmark)
+
+  const [prepressClean, setPrepressClean] = useState<boolean>(
+    DEFAULT_SETTINGS.prepressClean
+  )
+  const [convertToCurves, setConvertToCurves] = useState<boolean>(
+    DEFAULT_SETTINGS.convertToCurves
+  )
+  const [fixHairlines, setFixHairlines] = useState<boolean>(
+    DEFAULT_SETTINGS.fixHairlines
+  )
+  const [minLineMm, setMinLineMm] = useState<string>(DEFAULT_SETTINGS.minLineMm)
+  const [stripRedundantClips, setStripRedundantClips] = useState<boolean>(
+    DEFAULT_SETTINGS.stripRedundantClips
+  )
+  const [gsAvailable, setGsAvailable] = useState<boolean | null>(null)
+  const [fontAudit, setFontAudit] = useState<{
+    fontsCount: number
+    fontNames: string[]
+    unembeddedFonts: string[]
+  } | null>(null)
 
   const [gapMm, setGapMm] = useState<string>(DEFAULT_SETTINGS.gapMm)
   const [maxWidthMm, setMaxWidthMm] = useState<string>(
@@ -176,6 +208,11 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
 
   const hasSource = Boolean(handoff || files.length > 0)
 
+  const effectiveConvertToCurves =
+    prepressClean && convertToCurves && gsAvailable !== false
+  const effectiveFixHairlines = prepressClean && fixHairlines
+  const effectiveStripClips = prepressClean && stripRedundantClips
+
   const hasModifiedSettings =
     customGear !== DEFAULT_SETTINGS.customGear ||
     customCopies !== DEFAULT_SETTINGS.customCopies ||
@@ -186,6 +223,11 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
     separateColors !== DEFAULT_SETTINGS.separateColors ||
     removeBorder !== DEFAULT_SETTINGS.removeBorder ||
     regmark !== DEFAULT_SETTINGS.regmark ||
+    prepressClean !== DEFAULT_SETTINGS.prepressClean ||
+    convertToCurves !== DEFAULT_SETTINGS.convertToCurves ||
+    fixHairlines !== DEFAULT_SETTINGS.fixHairlines ||
+    minLineMm !== DEFAULT_SETTINGS.minLineMm ||
+    stripRedundantClips !== DEFAULT_SETTINGS.stripRedundantClips ||
     gapMm !== DEFAULT_SETTINGS.gapMm ||
     maxWidthMm !== DEFAULT_SETTINGS.maxWidthMm ||
     regStroke !== DEFAULT_SETTINGS.regStroke ||
@@ -207,20 +249,97 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
   )
 
   const excludedSet = useMemo(() => new Set(excludedIndices), [excludedIndices])
+  const orderedIndices = useMemo(() => {
+    if (inspected.length === 0) return []
+    const valid = designOrder.filter((i) => i >= 0 && i < inspected.length)
+    const seen = new Set(valid)
+    const missing = inspected
+      .map((_, i) => i)
+      .filter((i) => !seen.has(i))
+    return [...valid, ...missing]
+  }, [inspected, designOrder])
+
   const activeItems = useMemo(
     () =>
-      inspected
-        .map((design, idx) => ({ design, idx }))
-        .filter(({ idx }) => !excludedSet.has(idx)),
-    [inspected, excludedSet]
+      orderedIndices
+        .filter((idx) => !excludedSet.has(idx))
+        .map((idx) => ({ design: inspected[idx], idx })),
+    [orderedIndices, excludedSet, inspected]
   )
   const excludedItems = useMemo(
     () =>
-      inspected
-        .map((design, idx) => ({ design, idx }))
-        .filter(({ idx }) => excludedSet.has(idx)),
-    [inspected, excludedSet]
+      orderedIndices
+        .filter((idx) => excludedSet.has(idx))
+        .map((idx) => ({ design: inspected[idx], idx })),
+    [orderedIndices, excludedSet, inspected]
   )
+
+  const totalColumnsCount = useMemo(
+    () =>
+      activeItems.reduce(
+        (sum, { idx }) => sum + Math.max(1, columnRepeats[idx] ?? 1),
+        0
+      ),
+    [activeItems, columnRepeats]
+  )
+
+  const hasCustomOrderOrRepeats = useMemo(() => {
+    const hasRepeats = activeItems.some(
+      ({ idx }) => (columnRepeats[idx] ?? 1) > 1
+    )
+    const isReordered = orderedIndices.some((idx, pos) => idx !== pos)
+    return hasRepeats || isReordered
+  }, [activeItems, columnRepeats, orderedIndices])
+
+  const gearPlanSummary = useMemo(() => {
+    if (activeItems.length === 0) return []
+    const gap = Math.max(0, parseFloat(gapMm) || 0)
+    const maxW = Math.max(0, parseFloat(maxWidthMm) || 0)
+    const byGear = new Map<
+      number,
+      {
+        gear: number
+        columns: number
+        widthSumMm: number
+        filmLengthMm: number
+      }
+    >()
+    for (const { design, idx } of activeItems) {
+      if (design.recommended_gear == null) continue
+      const rep = Math.max(1, columnRepeats[idx] ?? 1)
+      const g = design.recommended_gear
+      const cur = byGear.get(g) ?? {
+        gear: g,
+        columns: 0,
+        widthSumMm: 0,
+        filmLengthMm: design.film_length_mm ?? 0,
+      }
+      cur.columns += rep
+      cur.widthSumMm += design.width_mm * rep
+      if (!cur.filmLengthMm && design.film_length_mm) {
+        cur.filmLengthMm = design.film_length_mm
+      }
+      byGear.set(g, cur)
+    }
+    return Array.from(byGear.values()).map((entry) => {
+      const totalWidthMm =
+        entry.widthSumMm +
+        (combineGear && entry.columns > 1 ? gap * (entry.columns - 1) : 0)
+      const areaCm2 =
+        entry.filmLengthMm > 0 ? (totalWidthMm * entry.filmLengthMm) / 100 : 0
+      const splits =
+        combineGear && maxW > 0 && totalWidthMm > maxW
+          ? Math.ceil(totalWidthMm / maxW)
+          : 1
+      return {
+        ...entry,
+        totalWidthMm: Math.round(totalWidthMm * 10) / 10,
+        filmLengthMm: Math.round(entry.filmLengthMm * 10) / 10,
+        areaCm2: Math.round(areaCm2 * 10) / 10,
+        splits,
+      }
+    })
+  }, [activeItems, columnRepeats, gapMm, maxWidthMm, combineGear])
 
   const clearPreview = useCallback(() => {
     previewAbortRef.current?.abort()
@@ -270,6 +389,16 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
       const data: LabelInspectResponse = await res.json()
       if (controller.signal.aborted) return
       setInspected(data.designs)
+      if (data.ghostscript) {
+        setGsAvailable(Boolean(data.ghostscript.available))
+      }
+      if (typeof data.fonts_count === "number") {
+        setFontAudit({
+          fontsCount: data.fonts_count,
+          fontNames: data.font_names ?? [],
+          unembeddedFonts: data.unembedded_fonts ?? [],
+        })
+      }
       setSelectedDesignIndex((prev) =>
         data.designs.length === 0 ? 0 : Math.min(prev, data.designs.length - 1)
       )
@@ -328,6 +457,10 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
     fd.append("column_gap_mm", gapMm)
     fd.append("max_cylinder_width_mm", maxWidthMm)
     fd.append("design_index", String(selectedDesignIndex))
+    fd.append("convert_to_curves", String(effectiveConvertToCurves))
+    fd.append("fix_hairlines", String(effectiveFixHairlines))
+    fd.append("min_line_mm", minLineMm)
+    fd.append("strip_redundant_clips", String(effectiveStripClips))
 
     try {
       const res = await apiFetch("/api/label-imp/preview", {
@@ -372,6 +505,10 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
     gapMm,
     maxWidthMm,
     selectedDesignIndex,
+    effectiveConvertToCurves,
+    effectiveFixHairlines,
+    minLineMm,
+    effectiveStripClips,
     inspected.length,
     activeItems.length,
     clearPreview,
@@ -381,6 +518,8 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
     if (handoff) {
       setFiles([])
       setSelectedDesignIndex(0)
+      setDesignOrder([])
+      setColumnRepeats({})
       setExcludedIndices([])
       setShowExcluded(false)
     }
@@ -391,7 +530,10 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
       inspectAbortRef.current?.abort()
       inspectAbortRef.current = null
       setInspected([])
+      setFontAudit(null)
       setSelectedDesignIndex(0)
+      setDesignOrder([])
+      setColumnRepeats({})
       setExcludedIndices([])
       setShowExcluded(false)
       return
@@ -442,6 +584,8 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
     setDragOver(false)
     setInspected([])
     setSelectedDesignIndex(0)
+    setDesignOrder([])
+    setColumnRepeats({})
     setExcludedIndices([])
     setShowExcluded(false)
 
@@ -454,6 +598,12 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
     setSeparateColors(DEFAULT_SETTINGS.separateColors)
     setRemoveBorder(DEFAULT_SETTINGS.removeBorder)
     setRegmark(DEFAULT_SETTINGS.regmark)
+    setPrepressClean(DEFAULT_SETTINGS.prepressClean)
+    setConvertToCurves(DEFAULT_SETTINGS.convertToCurves)
+    setFixHairlines(DEFAULT_SETTINGS.fixHairlines)
+    setMinLineMm(DEFAULT_SETTINGS.minLineMm)
+    setStripRedundantClips(DEFAULT_SETTINGS.stripRedundantClips)
+    setFontAudit(null)
     setGapMm(DEFAULT_SETTINGS.gapMm)
     setMaxWidthMm(DEFAULT_SETTINGS.maxWidthMm)
     setRegStroke(DEFAULT_SETTINGS.regStroke)
@@ -480,8 +630,33 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
     if (!pdfs.length) return
     setFiles(pdfs)
     setSelectedDesignIndex(0)
+    setDesignOrder([])
+    setColumnRepeats({})
     setExcludedIndices([])
     setShowExcluded(false)
+  }
+
+  function handleMoveDesign(idxToMove: number, delta: -1 | 1) {
+    const activeOrder = activeItems.map((it) => it.idx)
+    const pos = activeOrder.indexOf(idxToMove)
+    const targetPos = pos + delta
+    if (pos < 0 || targetPos < 0 || targetPos >= activeOrder.length) return
+    const swapped = [...activeOrder]
+    ;[swapped[pos], swapped[targetPos]] = [swapped[targetPos], swapped[pos]]
+    const excludedOrder = orderedIndices.filter((i) => excludedSet.has(i))
+    setDesignOrder([...swapped, ...excludedOrder])
+  }
+
+  function handleChangeRepeat(idx: number, delta: -1 | 1) {
+    setColumnRepeats((prev) => {
+      const nextVal = Math.max(1, Math.min(20, (prev[idx] ?? 1) + delta))
+      if (nextVal === 1) {
+        const copy = { ...prev }
+        delete copy[idx]
+        return copy
+      }
+      return { ...prev, [idx]: nextVal }
+    })
   }
 
   function handleExcludeDesign(idxToRemove: number) {
@@ -569,12 +744,19 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
       fd.append("max_cylinder_width_mm", maxWidthMm)
       fd.append("export_svg", String(exportSvg))
       fd.append("export_eps", String(exportEps))
-      if (excludedIndices.length > 0) {
-        const kept = activeItems.map((item) => item.idx)
-        if (kept.length === 0) {
+      fd.append("convert_to_curves", String(effectiveConvertToCurves))
+      fd.append("fix_hairlines", String(effectiveFixHairlines))
+      fd.append("min_line_mm", minLineMm)
+      fd.append("strip_redundant_clips", String(effectiveStripClips))
+      if (excludedIndices.length > 0 || hasCustomOrderOrRepeats) {
+        const expanded = activeItems.flatMap(({ idx }) => {
+          const repeat = Math.max(1, columnRepeats[idx] ?? 1)
+          return Array.from({ length: repeat }, () => idx)
+        })
+        if (expanded.length === 0) {
           throw new Error("Montaj uchun kamida bitta stiker qoldiring.")
         }
-        fd.append("selected_indices_json", JSON.stringify(kept))
+        fd.append("selected_indices_json", JSON.stringify(expanded))
       }
 
       const startRes = await apiFetch("/api/label-imp/run/start", {
@@ -812,16 +994,17 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
                     <Table>
                       <TableHeader>
                         <TableRow>
-                          <TableHead className="w-8 px-1.5" />
+                          <TableHead className="w-14 px-1.5" />
                           <TableHead className="px-2">Dizayn</TableHead>
                           <TableHead className="px-2">Eni × Bo'yi</TableHead>
-                          <TableHead className="px-2">Avto Val</TableHead>
-                          <TableHead className="px-2">Nusxa</TableHead>
+                          <TableHead className="px-2">Val / Nusxa</TableHead>
+                          <TableHead className="px-2 text-right">Ustun</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {activeItems.map(({ design: d, idx: i }) => {
+                        {activeItems.map(({ design: d, idx: i }, activePos) => {
                           const isSelected = i === selectedDesignIndex
+                          const repeat = Math.max(1, columnRepeats[i] ?? 1)
                           return (
                             <TableRow
                               key={`${d.display_name}-${i}`}
@@ -833,61 +1016,167 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
                                   : "hover:bg-muted/60"
                               }`}
                             >
-                              <TableCell className="w-8 px-1.5 py-1.5">
-                                <button
-                                  type="button"
-                                  title="Ro'yxatdan olib tashlash"
-                                  aria-label={`${d.display_name} ni olib tashlash`}
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    handleExcludeDesign(i)
-                                  }}
-                                  className="flex size-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive"
-                                >
-                                  <Trash2 className="size-3.5" />
-                                </button>
+                              <TableCell className="w-14 px-1.5 py-1.5">
+                                <div className="flex items-center gap-0.5">
+                                  {activeItems.length > 1 && (
+                                    <div className="flex flex-col">
+                                      <button
+                                        type="button"
+                                        title="Yuqoriga surish"
+                                        disabled={activePos === 0}
+                                        onClick={(e) => {
+                                          e.stopPropagation()
+                                          handleMoveDesign(i, -1)
+                                        }}
+                                        className="flex size-3.5 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
+                                      >
+                                        <ArrowUp className="size-2.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        title="Pastga surish"
+                                        disabled={
+                                          activePos === activeItems.length - 1
+                                        }
+                                        onClick={(e) => {
+                                          e.stopPropagation()
+                                          handleMoveDesign(i, 1)
+                                        }}
+                                        className="flex size-3.5 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
+                                      >
+                                        <ArrowDown className="size-2.5" />
+                                      </button>
+                                    </div>
+                                  )}
+                                  <button
+                                    type="button"
+                                    title="Ro'yxatdan olib tashlash"
+                                    aria-label={`${d.display_name} ni olib tashlash`}
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      handleExcludeDesign(i)
+                                    }}
+                                    className="flex size-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive"
+                                  >
+                                    <Trash2 className="size-3.5" />
+                                  </button>
+                                </div>
                               </TableCell>
                               <TableCell className="px-2 py-1.5">
                                 <span className="inline-flex items-center gap-1.5">
                                   {isSelected && (
                                     <Eye className="size-3.5 shrink-0 text-primary" />
                                   )}
-                                  <span className="truncate">
+                                  <span className="max-w-[140px] truncate">
                                     {d.display_name}
                                   </span>
                                 </span>
                               </TableCell>
                               <TableCell className="px-2 py-1.5 tabular-nums">
-                                <span className="inline-flex items-center gap-1.5">
+                                <span className="inline-flex items-center gap-1">
                                   <span>
-                                    {d.width_mm} × {d.length_mm} mm
+                                    {d.width_mm}×{d.length_mm}
                                   </span>
                                   {d.rotation_deg ? (
                                     <Badge
                                       variant="outline"
-                                      className="px-1.5 py-0 text-[10px] font-normal text-muted-foreground"
+                                      className="px-1 py-0 text-[10px] font-normal text-muted-foreground"
                                     >
                                       {d.rotation_deg}°
                                     </Badge>
                                   ) : null}
                                 </span>
                               </TableCell>
-                              <TableCell className="px-2 py-1.5">
-                                <Badge
-                                  variant="secondary"
-                                  className="tabular-nums"
-                                >
-                                  {d.recommended_gear ?? "-"} val
-                                </Badge>
-                              </TableCell>
                               <TableCell className="px-2 py-1.5 tabular-nums">
-                                {d.recommended_copies ?? "-"}x
+                                <span className="inline-flex items-center gap-1">
+                                  <Badge
+                                    variant="secondary"
+                                    className="px-1.5 py-0 text-[11px] tabular-nums"
+                                  >
+                                    {d.recommended_gear ?? "-"} val
+                                  </Badge>
+                                  <span className="text-[11px] text-muted-foreground">
+                                    {d.recommended_copies ?? "-"}x
+                                  </span>
+                                </span>
+                              </TableCell>
+                              <TableCell
+                                className="px-2 py-1.5 text-right"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <div className="inline-flex items-center gap-0.5 rounded-md border bg-background px-0.5 py-0.5">
+                                  <button
+                                    type="button"
+                                    title="Ustun sonini kamaytirish"
+                                    disabled={repeat <= 1}
+                                    onClick={() => handleChangeRepeat(i, -1)}
+                                    className="flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
+                                  >
+                                    <Minus className="size-2.5" />
+                                  </button>
+                                  <span
+                                    className={`min-w-[24px] text-center text-[11px] tabular-nums ${
+                                      repeat > 1
+                                        ? "font-semibold text-primary"
+                                        : "text-muted-foreground"
+                                    }`}
+                                  >
+                                    ×{repeat}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    title="Yonma-yon qo'shimcha ustun qo'shish"
+                                    disabled={repeat >= 20}
+                                    onClick={() => handleChangeRepeat(i, 1)}
+                                    className="flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
+                                  >
+                                    <Plus className="size-2.5" />
+                                  </button>
+                                </div>
                               </TableCell>
                             </TableRow>
                           )
                         })}
                       </TableBody>
                     </Table>
+                  </div>
+                )}
+
+                {gearPlanSummary.length > 0 && (
+                  <div className="space-y-1.5 rounded-lg border bg-muted/25 p-2.5 text-[11px]">
+                    <div className="flex items-center justify-between font-medium text-muted-foreground">
+                      <span>Klishe hisob-kitobi (taxminiy)</span>
+                      <span className="tabular-nums">
+                        Jami {totalColumnsCount} ta ustun
+                      </span>
+                    </div>
+                    <div className="space-y-1">
+                      {gearPlanSummary.map((g) => (
+                        <div
+                          key={g.gear}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded bg-background/80 px-2 py-1 tabular-nums"
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
+                              {g.gear} val
+                            </Badge>
+                            <span>{g.columns} ustun</span>
+                            {g.splits > 1 && (
+                              <Badge
+                                variant="outline"
+                                className="border-amber-500/50 px-1 py-0 text-[10px] text-amber-600 dark:text-amber-400"
+                              >
+                                {g.splits} qismga bo'linadi
+                              </Badge>
+                            )}
+                          </div>
+                          <span className="text-muted-foreground">
+                            {g.totalWidthMm} × {g.filmLengthMm} mm
+                            {g.areaCm2 > 0 ? ` · ${g.areaCm2} sm²` : ""}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
 
@@ -1099,6 +1388,131 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
                   onCheckedChange={setRegmark}
                 />
               </div>
+
+              <div className="py-3">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="space-y-0.5">
+                    <Label
+                      htmlFor="labelPrepressClean"
+                      className="flex items-center gap-1.5"
+                    >
+                      <Sparkles className="size-3.5 text-primary" />
+                      <span>Tozalash va Krivoy (Shriftlarni qotirish)</span>
+                    </Label>
+                    <p className="text-xs text-muted-foreground">
+                      Matnlarni 100% vektor konturga (Curves) o'girish, hairline
+                      va ortiqcha clipping maskalarni tozalash
+                    </p>
+                  </div>
+                  <Switch
+                    id="labelPrepressClean"
+                    checked={prepressClean}
+                    onCheckedChange={setPrepressClean}
+                  />
+                </div>
+
+                {prepressClean && (
+                  <div className="mt-3 space-y-2.5 rounded-md border bg-muted/30 p-2.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <Label
+                          htmlFor="labelConvertToCurves"
+                          className="text-xs font-medium"
+                        >
+                          Shriftlarni krivoyga o'girish (Curves)
+                        </Label>
+                        <p className="text-[11px] text-muted-foreground">
+                          Chiquvchi PDF'da 0 shrift qoladi — CorelDRAW shrift
+                          talab qilmaydi
+                        </p>
+                      </div>
+                      <Switch
+                        id="labelConvertToCurves"
+                        checked={convertToCurves && gsAvailable !== false}
+                        disabled={gsAvailable === false}
+                        onCheckedChange={setConvertToCurves}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Switch
+                          id="labelFixHairlines"
+                          checked={fixHairlines}
+                          onCheckedChange={setFixHairlines}
+                        />
+                        <Label
+                          htmlFor="labelFixHairlines"
+                          className="text-xs font-medium"
+                        >
+                          Hairline ≥ (mm)
+                        </Label>
+                      </div>
+                      <Input
+                        id="labelMinLineMm"
+                        type="number"
+                        step="0.05"
+                        min="0.05"
+                        disabled={!fixHairlines}
+                        value={minLineMm}
+                        onChange={(e) => setMinLineMm(e.target.value)}
+                        className="h-7 w-20 text-xs tabular-nums"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3">
+                      <Label
+                        htmlFor="labelStripClips"
+                        className="text-xs font-medium"
+                      >
+                        Clipping maskalarni tozalash
+                      </Label>
+                      <Switch
+                        id="labelStripClips"
+                        checked={stripRedundantClips}
+                        onCheckedChange={setStripRedundantClips}
+                      />
+                    </div>
+
+                    {gsAvailable === false ? (
+                      <div className="flex items-start gap-1.5 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-800 dark:text-amber-300">
+                        <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                        <span>
+                          Ghostscript topilmadi — shriftlarni qotirish
+                          o'chirilgan, faqat Hairline va Clipping tozalanadi.
+                        </span>
+                      </div>
+                    ) : fontAudit ? (
+                      fontAudit.unembeddedFonts.length > 0 ? (
+                        <div className="flex items-start gap-1.5 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-800 dark:text-amber-300">
+                          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                          <span>
+                            Embed qilinmagan shrift(lar):{" "}
+                            <strong>
+                              {fontAudit.unembeddedFonts.slice(0, 4).join(", ")}
+                              {fontAudit.unembeddedFonts.length > 4
+                                ? ` (+${fontAudit.unembeddedFonts.length - 4})`
+                                : ""}
+                            </strong>{" "}
+                            — qotirishda serverdagi mos shrift ishlatiladi,
+                            o'ngdagi jonli ko'rinishni tekshiring.
+                          </span>
+                        </div>
+                      ) : fontAudit.fontsCount > 0 ? (
+                        <div className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                          Faylda {fontAudit.fontsCount} ta embedded shrift
+                          aniqlandi — chiquvchi faylda 0 shrift (100% krivoy)
+                          bo'ladi.
+                        </div>
+                      ) : (
+                        <div className="text-[11px] text-muted-foreground">
+                          Faylda jonli shrift yo'q (matnlar allaqachon krivoy).
+                        </div>
+                      )
+                    ) : null}
+                  </div>
+                )}
+              </div>
             </div>
 
             <Accordion className="rounded-lg border px-3">
@@ -1212,8 +1626,8 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
               <span>
                 {running
                   ? `Montaj bajarilmoqda...${runProgress ? ` ${runProgress.percent}%` : ""}`
-                  : excludedItems.length > 0
-                    ? `Valga Joylashtirish (${activeItems.length} / ${inspected.length} ta)`
+                  : excludedItems.length > 0 || totalColumnsCount > activeItems.length
+                    ? `Valga Joylashtirish (${totalColumnsCount} ta ustun)`
                     : "Valga Joylashtirish"}
               </span>
             </Button>
@@ -1328,9 +1742,20 @@ export function LabelImpTab({ handoff, onClearHandoff }: LabelImpTabProps) {
       {result && (
         <Card ref={resultCardRef}>
           <CardHeader>
-            <CardTitle className="flex items-center gap-2">
+            <CardTitle className="flex flex-wrap items-center gap-2">
               <CheckCircle2 className="size-4 text-emerald-600" />
-              Montaj Natijasi
+              <span>Montaj Natijasi</span>
+              {result.converted_to_curves &&
+                (result.output_fonts_count ?? 0) === 0 && (
+                  <Badge variant="secondary" className="font-normal">
+                    Krivoy (0 shrift ✓)
+                  </Badge>
+                )}
+              {result.prepress_cleaned && !result.converted_to_curves && (
+                <Badge variant="outline" className="font-normal">
+                  Prepress tozalangan
+                </Badge>
+              )}
             </CardTitle>
             <CardAction>
               <div className="flex flex-wrap items-center gap-2">

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -11,6 +12,8 @@ import pymupdf
 
 from app.config import ENGINES_DIR
 from app.jobs import bundle_job_outputs_zip, create_job, save_job_meta
+from engines.pdf_prep.fixer import PrepressFixSpec, fix_pdf_prepress
+from engines.pdf_prep.gs_runner import get_ghostscript_info, run_gs_pdfwrite
 
 _PRINT_IMP_DIR = str(ENGINES_DIR / "print_imp")
 if _PRINT_IMP_DIR not in sys.path:
@@ -161,6 +164,25 @@ def _render_sheet_preview(pdf_path: Path, out_png: Path) -> Optional[str]:
         return None
 
 
+def _count_pdf_fonts(pdf_paths: List[Path]) -> int:
+    remaining: set[str] = set()
+    for p in pdf_paths:
+        if p.suffix.lower() != ".pdf" or not p.is_file():
+            continue
+        try:
+            doc = pymupdf.open(str(p))
+            try:
+                for page in doc:
+                    for f in page.get_fonts(full=True):
+                        raw = str(f[3] or f[4] or "UnknownFont")
+                        remaining.add(raw.split("+", 1)[1] if "+" in raw else raw)
+            finally:
+                doc.close()
+        except Exception:
+            continue
+    return len(remaining)
+
+
 def run_print_imposition_job(
     front_files: List[Tuple[str, bytes]],
     back_file: Optional[Tuple[str, bytes]] = None,
@@ -190,6 +212,11 @@ def run_print_imposition_job(
     strategy: str = "smart",
     max_overprint_pct: float = 10.0,
     fill_dir: str = "col",
+    convert_to_curves: bool = False,
+    force_pure_black_k100: bool = False,
+    fix_hairlines: bool = False,
+    min_line_mm: float = 0.15,
+    strip_redundant_clips: bool = False,
 ) -> Dict[str, Any]:
     """Execute full vector sheet imposition and preflight inside a new job."""
     if not front_files:
@@ -315,6 +342,31 @@ def run_print_imposition_job(
         cut_style=GuillotineCutStyle.SINGLE_CUT if cut_style == "single" else GuillotineCutStyle.DOUBLE_CUT,
     )
 
+    # Optional stream prepress cleanup on customer designs BEFORE imposition so
+    # 4-color Registration marks (1 1 1 1 K) and thin crop marks are never altered.
+    need_design_stream_fix = bool(
+        force_pure_black_k100 or fix_hairlines or strip_redundant_clips
+    )
+    if need_design_stream_fix:
+        design_spec = PrepressFixSpec(
+            convert_to_curves=False,
+            color_mode="keep",
+            preserve_spot_colors=True,
+            force_pure_black_k100=bool(force_pure_black_k100),
+            black_overprint=False,
+            fix_hairlines=bool(fix_hairlines),
+            min_line_mm=max(0.05, float(min_line_mm or 0.15)),
+            strip_redundant_clips=bool(strip_redundant_clips),
+        )
+        to_sanitize = [Path(fp) for fp in front_paths] + (
+            [Path(back_path)] if back_path else []
+        )
+        with tempfile.TemporaryDirectory() as td:
+            for idx_s, src_p in enumerate(to_sanitize):
+                fixed_p = Path(td) / f"san_{idx_s}.pdf"
+                fix_pdf_prepress(src_p, fixed_p, design_spec)
+                src_p.write_bytes(fixed_p.read_bytes())
+
     out_pdf = out_dir / f"montaj_{safe_job_name[:32]}.pdf"
     engine = SheetImpositionEngine()
     res = engine.run_imposition(
@@ -335,6 +387,26 @@ def run_print_imposition_job(
     )
 
     gen_paths = [Path(p) for p in res.get("generated_files", []) if Path(p).is_file()]
+
+    # Optional Ghostscript curves pass on final imposed PDFs with LeaveColorUnchanged
+    # so both design text and sheet passport text become 100% vector outlines while
+    # preserving CMYK color bars, Registration 1/1/1/1 marks, and Spot CutContour.
+    if convert_to_curves and gen_paths:
+        with tempfile.TemporaryDirectory() as td:
+            for idx_g, gp in enumerate(gen_paths):
+                if gp.suffix.lower() != ".pdf":
+                    continue
+                curved_p = Path(td) / f"curved_{idx_g}.pdf"
+                run_gs_pdfwrite(
+                    input_pdf=gp,
+                    output_pdf=curved_p,
+                    convert_to_curves=True,
+                    color_mode="keep",
+                    preserve_spot_colors=True,
+                )
+                gp.write_bytes(curved_p.read_bytes())
+
+    output_fonts_count = _count_pdf_fonts(gen_paths)
     output_meta: List[Dict[str, Any]] = []
     for p in gen_paths:
         is_pdf = p.suffix.lower() == ".pdf"
@@ -382,6 +454,14 @@ def run_print_imposition_job(
         "output_files": output_meta,
         "zip_file": zip_filename,
         "outputs": [p.name for p in gen_paths],
+        "converted_to_curves": bool(convert_to_curves),
+        "prepress_cleaned": bool(
+            convert_to_curves
+            or force_pure_black_k100
+            or fix_hairlines
+            or strip_redundant_clips
+        ),
+        "output_fonts_count": output_fonts_count,
     }
     save_job_meta(job_id, payload)
     return payload

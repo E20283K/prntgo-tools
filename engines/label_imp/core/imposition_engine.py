@@ -14,9 +14,11 @@ Implements:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from io import BytesIO
 from pathlib import Path
+import sys
+import tempfile
 from typing import Callable, Dict, List, Optional, Tuple
 
 import pymupdf
@@ -89,6 +91,11 @@ class ImpositionConfig:
     # Also export SVG / EPS alongside PDF
     export_svg: bool = False
     export_eps: bool = False
+    # Optional PDF Prep cleanup & Convert to Curves (qotirish)
+    convert_to_curves: bool = False
+    fix_hairlines: bool = False
+    min_line_mm: float = 0.15
+    strip_redundant_clips: bool = False
 
 
 @dataclass
@@ -167,6 +174,94 @@ def _draw_regmark_on_page(
     local_shape.commit(overlay=True)
 
 
+def _apply_prepress_cleanup_to_columns(
+    columns: List[StripColumnSpec],
+    config: ImpositionConfig,
+) -> Tuple[List[StripColumnSpec], List[pymupdf.Document]]:
+    """
+    Optionally runs the PDF Prep sanitizer (Ghostscript `-dNoOutputFonts` curves,
+    hairline widening, and full-page ghost clip removal) in a single batched pass
+    across all unique sticker column documents BEFORE placing/repeating copies on
+    the cylinder sheet. This keeps Form XObject reuse intact, leaves regmarks and
+    TrimBox untouched, and launches Ghostscript at most once per cylinder plate.
+    """
+    need_curves = bool(config.convert_to_curves)
+    need_hairlines = bool(config.fix_hairlines)
+    need_clips = bool(config.strip_redundant_clips)
+    if not (need_curves or need_hairlines or need_clips):
+        return columns, []
+
+    repo_root = str(Path(__file__).resolve().parents[3])
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+
+    from engines.pdf_prep.fixer import PrepressFixSpec, fix_pdf_prepress
+
+    unique_docs: List[pymupdf.Document] = []
+    doc_id_to_page: Dict[int, int] = {}
+    for col in columns:
+        did = id(col.source_doc)
+        if did not in doc_id_to_page:
+            doc_id_to_page[did] = len(unique_docs)
+            unique_docs.append(col.source_doc)
+
+    cleaned_by_page: List[pymupdf.Document] = []
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            tmp_dir = Path(td)
+            in_pdf = tmp_dir / "columns_in.pdf"
+            out_pdf = tmp_dir / "columns_out.pdf"
+
+            batch_in = pymupdf.open()
+            try:
+                for src in unique_docs:
+                    batch_in.insert_pdf(src, from_page=0, to_page=0)
+                batch_in.save(str(in_pdf), garbage=2, deflate=True)
+            finally:
+                batch_in.close()
+
+            spec = PrepressFixSpec(
+                convert_to_curves=need_curves,
+                color_mode="grayscale" if need_curves else "keep",
+                preserve_spot_colors=False,
+                force_pure_black_k100=False,
+                black_overprint=False,
+                fix_hairlines=need_hairlines,
+                min_line_mm=max(0.05, float(config.min_line_mm or 0.15)),
+                strip_redundant_clips=need_clips,
+            )
+            fix_pdf_prepress(in_pdf, out_pdf, spec)
+
+            fixed_batch = pymupdf.open(str(out_pdf))
+            try:
+                if len(fixed_batch) != len(unique_docs):
+                    raise RuntimeError(
+                        f"Prepress tozalash sahifalar sonini o'zgartirdi ({len(unique_docs)} -> {len(fixed_batch)})"
+                    )
+                for pno in range(len(fixed_batch)):
+                    single = pymupdf.open()
+                    single.insert_pdf(fixed_batch, from_page=pno, to_page=pno)
+                    cleaned_by_page.append(single)
+            finally:
+                fixed_batch.close()
+    except Exception:
+        for d in cleaned_by_page:
+            try:
+                d.close()
+            except Exception:
+                pass
+        raise
+
+    updated_cols = [
+        replace(
+            col,
+            source_doc=cleaned_by_page[doc_id_to_page[id(col.source_doc)]],
+        )
+        for col in columns
+    ]
+    return updated_cols, cleaned_by_page
+
+
 def build_imposed_pdf_from_columns(
     columns: List[StripColumnSpec],
     config: ImpositionConfig,
@@ -179,98 +274,106 @@ def build_imposed_pdf_from_columns(
     if not columns:
         raise ValueError("At least one StripColumnSpec is required.")
 
-    film_length_mm = columns[0].gear_match.film_length_mm
-    gap_mm = config.column_gap_mm if len(columns) > 1 else 0.0
-    total_width_mm = sum(c.width_mm for c in columns) + gap_mm * (len(columns) - 1)
-
-    top_pad_mm = 0.0
-    bottom_pad_mm = config.regmark_tick_mm + config.regmark_stroke_mm if config.regmark_enabled else 0.0
-
-    page_w_pt = mm_to_pt(total_width_mm)
-    film_h_pt = mm_to_pt(film_length_mm)
-    page_h_pt = mm_to_pt(film_length_mm + top_pad_mm + bottom_pad_mm)
-
-    out_doc = pymupdf.open()
-    out_page = out_doc.new_page(width=page_w_pt, height=page_h_pt)
-
+    effective_columns, temp_cleaned_docs = _apply_prepress_cleanup_to_columns(columns, config)
     try:
-        out_page.set_trimbox(
-            pymupdf.Rect(
-                0,
-                0,
-                out_page.mediabox.width,
-                min(film_h_pt, out_page.mediabox.height),
+        film_length_mm = effective_columns[0].gear_match.film_length_mm
+        gap_mm = config.column_gap_mm if len(effective_columns) > 1 else 0.0
+        total_width_mm = sum(c.width_mm for c in effective_columns) + gap_mm * (len(effective_columns) - 1)
+
+        top_pad_mm = 0.0
+        bottom_pad_mm = config.regmark_tick_mm + config.regmark_stroke_mm if config.regmark_enabled else 0.0
+
+        page_w_pt = mm_to_pt(total_width_mm)
+        film_h_pt = mm_to_pt(film_length_mm)
+        page_h_pt = mm_to_pt(film_length_mm + top_pad_mm + bottom_pad_mm)
+
+        out_doc = pymupdf.open()
+        out_page = out_doc.new_page(width=page_w_pt, height=page_h_pt)
+
+        try:
+            out_page.set_trimbox(
+                pymupdf.Rect(
+                    0,
+                    0,
+                    out_page.mediabox.width,
+                    min(film_h_pt, out_page.mediabox.height),
+                )
             )
-        )
-    except Exception:
-        pass
+        except Exception:
+            pass
 
-    regmark_shape = out_page.new_shape() if config.regmark_enabled else None
+        regmark_shape = out_page.new_shape() if config.regmark_enabled else None
 
-    cursor_x_mm = 0.0
-    for col in columns:
-        gm = col.gear_match
-        n_copies = gm.copies_count
-        slot_print_mm = gm.slot_printing_length_mm
-        slot_film_mm = gm.slot_film_length_mm
-        comp_ratio = gm.gear_data.compression_ratio
+        cursor_x_mm = 0.0
+        for col in effective_columns:
+            gm = col.gear_match
+            n_copies = gm.copies_count
+            slot_print_mm = gm.slot_printing_length_mm
+            slot_film_mm = gm.slot_film_length_mm
+            comp_ratio = gm.gear_data.compression_ratio
 
-        if col.orig_length_mm <= slot_print_mm:
-            offset_print_mm = (slot_print_mm - col.orig_length_mm) / 2.0
-            design_print_h_mm = col.orig_length_mm
-        else:
-            offset_print_mm = 0.0
-            design_print_h_mm = slot_print_mm
+            if col.orig_length_mm <= slot_print_mm:
+                offset_print_mm = (slot_print_mm - col.orig_length_mm) / 2.0
+                design_print_h_mm = col.orig_length_mm
+            else:
+                offset_print_mm = 0.0
+                design_print_h_mm = slot_print_mm
 
-        offset_film_mm = offset_print_mm * comp_ratio
-        design_film_h_mm = design_print_h_mm * comp_ratio
+            offset_film_mm = offset_print_mm * comp_ratio
+            design_film_h_mm = design_print_h_mm * comp_ratio
 
-        col_x0_pt = mm_to_pt(cursor_x_mm)
-        col_x1_pt = mm_to_pt(cursor_x_mm + col.width_mm)
+            col_x0_pt = mm_to_pt(cursor_x_mm)
+            col_x1_pt = mm_to_pt(cursor_x_mm + col.width_mm)
 
-        # PyMuPDF show_pdf_page `rotate` is counter-clockwise; convert from CW degrees
-        pymupdf_rotate = (-int(col.rotation_deg)) % 360
+            # PyMuPDF show_pdf_page `rotate` is counter-clockwise; convert from CW degrees
+            pymupdf_rotate = (-int(col.rotation_deg)) % 360
 
-        for i in range(n_copies):
-            slot_y0_mm = top_pad_mm + (i * slot_film_mm)
-            design_y0_mm = slot_y0_mm + offset_film_mm
-            design_y1_mm = design_y0_mm + design_film_h_mm
+            for i in range(n_copies):
+                slot_y0_mm = top_pad_mm + (i * slot_film_mm)
+                design_y0_mm = slot_y0_mm + offset_film_mm
+                design_y1_mm = design_y0_mm + design_film_h_mm
 
-            target_rect = pymupdf.Rect(
-                col_x0_pt,
-                mm_to_pt(design_y0_mm),
-                col_x1_pt,
-                mm_to_pt(design_y1_mm),
-            )
-            out_page.show_pdf_page(
-                target_rect,
-                col.source_doc,
-                0,
-                rotate=pymupdf_rotate,
-                keep_proportion=False,
-                overlay=True,
-            )
-
-        if regmark_shape is not None:
-            for i in range(n_copies + 1):
-                boundary_y_mm = top_pad_mm + (i * slot_film_mm)
-                _draw_regmark_on_page(
-                    out_page,
-                    col_x0_mm=cursor_x_mm,
-                    col_width_mm=col.width_mm,
-                    y_mm=boundary_y_mm,
-                    config=config,
-                    shape=regmark_shape,
+                target_rect = pymupdf.Rect(
+                    col_x0_pt,
+                    mm_to_pt(design_y0_mm),
+                    col_x1_pt,
+                    mm_to_pt(design_y1_mm),
+                )
+                out_page.show_pdf_page(
+                    target_rect,
+                    col.source_doc,
+                    0,
+                    rotate=pymupdf_rotate,
+                    keep_proportion=False,
+                    overlay=True,
                 )
 
-        cursor_x_mm += col.width_mm + gap_mm
+            if regmark_shape is not None:
+                for i in range(n_copies + 1):
+                    boundary_y_mm = top_pad_mm + (i * slot_film_mm)
+                    _draw_regmark_on_page(
+                        out_page,
+                        col_x0_mm=cursor_x_mm,
+                        col_width_mm=col.width_mm,
+                        y_mm=boundary_y_mm,
+                        config=config,
+                        shape=regmark_shape,
+                    )
 
-    if regmark_shape is not None:
-        regmark_shape.finish(color=(0.0,), width=mm_to_pt(config.regmark_stroke_mm), lineCap=0)
-        regmark_shape.commit(overlay=True)
+            cursor_x_mm += col.width_mm + gap_mm
 
-    audit_report = enforce_and_audit_grayscale_black(out_doc)
-    return out_doc, audit_report
+        if regmark_shape is not None:
+            regmark_shape.finish(color=(0.0,), width=mm_to_pt(config.regmark_stroke_mm), lineCap=0)
+            regmark_shape.commit(overlay=True)
+
+        audit_report = enforce_and_audit_grayscale_black(out_doc)
+        return out_doc, audit_report
+    finally:
+        for td in temp_cleaned_docs:
+            try:
+                td.close()
+            except Exception:
+                pass
 
 
 def _ensure_corel_compatible_pdf(doc: pymupdf.Document) -> None:
@@ -654,43 +757,50 @@ class ImpositionEngine:
                 )
                 group_key = (info.file_path if group_by_file else None, match.gear)
                 grouped.setdefault(group_key, []).append((info, match, eff_w, eff_l, rot_deg))
-                results_map[key] = ImpositionItemResult(
-                    input_path=info.file_path,
-                    design_info=info,
-                    gear_match=match,
-                    detected_colors=[],
-                    effective_width_mm=eff_w,
-                    effective_length_mm=eff_l,
-                    rotation_deg=rot_deg,
-                )
+                if key not in results_map:
+                    results_map[key] = ImpositionItemResult(
+                        input_path=info.file_path,
+                        design_info=info,
+                        gear_match=match,
+                        detected_colors=[],
+                        effective_width_mm=eff_w,
+                        effective_length_mm=eff_l,
+                        rotation_deg=rot_deg,
+                    )
 
             for (group_file, gear_num), group_items in grouped.items():
                 open_docs: List[pymupdf.Document] = []
+                sep_cache: Dict[str, Tuple[pymupdf.Rect, List[Tuple[DetectedColor, pymupdf.Document]]]] = {}
                 try:
                     all_cols_with_owner: List[Tuple[str, StripColumnSpec]] = []
                     for info, match, eff_w, eff_l, rot_deg in group_items:
                         current_step += 1
-                        report(f"{gear_num} val uchun rang va hoshiya tayyorlanmoqda: {info.display_name}...")
-                        clean_doc, clip_rect = prepare_borderless_source_doc(
-                            info.file_path,
-                            info=info,
-                            remove_border=cfg.remove_outer_border,
-                            src_doc=src_docs[info.file_path],
-                        )
-                        cols = detect_design_colors(clean_doc, clip_rect=clip_rect)
-                        results_map[info.item_key].detected_colors = cols
-                        sep_docs = create_color_separated_docs(
-                            clean_doc,
-                            detected_colors=cols,
-                            separate_colors=cfg.separate_colors,
-                            in_place=True,
-                        )
-                        reused_clean = any(d is clean_doc for _, d in sep_docs)
-                        if not reused_clean:
-                            clean_doc.close()
+                        if info.item_key in sep_cache:
+                            clip_rect, sep_docs = sep_cache[info.item_key]
+                        else:
+                            report(f"{gear_num} val uchun rang va hoshiya tayyorlanmoqda: {info.display_name}...")
+                            clean_doc, clip_rect = prepare_borderless_source_doc(
+                                info.file_path,
+                                info=info,
+                                remove_border=cfg.remove_outer_border,
+                                src_doc=src_docs[info.file_path],
+                            )
+                            cols = detect_design_colors(clean_doc, clip_rect=clip_rect)
+                            results_map[info.item_key].detected_colors = cols
+                            sep_docs = create_color_separated_docs(
+                                clean_doc,
+                                detected_colors=cols,
+                                separate_colors=cfg.separate_colors,
+                                in_place=True,
+                            )
+                            reused_clean = any(d is clean_doc for _, d in sep_docs)
+                            if not reused_clean:
+                                clean_doc.close()
+                            for _, col_doc in sep_docs:
+                                open_docs.append(col_doc)
+                            sep_cache[info.item_key] = (clip_rect, sep_docs)
 
                         for col_info, col_doc in sep_docs:
-                            open_docs.append(col_doc)
                             all_cols_with_owner.append(
                                 (
                                     info.item_key,

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import {
+  AlertTriangle,
   Archive,
   CheckCircle2,
   Download,
@@ -11,6 +12,7 @@ import {
   RotateCcw,
   ScanSearch,
   SlidersHorizontal,
+  Sparkles,
   Wrench,
   X,
 } from "lucide-react"
@@ -103,6 +105,12 @@ const DEFAULT_SETTINGS = {
   quantitiesCsv: "",
   waste: "0",
   separateFiles: false,
+  prepressClean: false,
+  convertToCurves: true,
+  forcePureBlackK100: true,
+  fixHairlines: true,
+  minLineMm: "0.15",
+  stripRedundantClips: true,
 } as const
 
 export function PrintImpTab({
@@ -142,6 +150,24 @@ export function PrintImpTab({
     DEFAULT_SETTINGS.separateFiles
   )
 
+  const [prepressClean, setPrepressClean] = useState<boolean>(
+    DEFAULT_SETTINGS.prepressClean
+  )
+  const [convertToCurves, setConvertToCurves] = useState<boolean>(
+    DEFAULT_SETTINGS.convertToCurves
+  )
+  const [forcePureBlackK100, setForcePureBlackK100] = useState<boolean>(
+    DEFAULT_SETTINGS.forcePureBlackK100
+  )
+  const [fixHairlines, setFixHairlines] = useState<boolean>(
+    DEFAULT_SETTINGS.fixHairlines
+  )
+  const [minLineMm, setMinLineMm] = useState<string>(DEFAULT_SETTINGS.minLineMm)
+  const [stripRedundantClips, setStripRedundantClips] = useState<boolean>(
+    DEFAULT_SETTINGS.stripRedundantClips
+  )
+  const [gsAvailable, setGsAvailable] = useState<boolean | null>(null)
+
   const [preflightLoading, setPreflightLoading] = useState(false)
   const [preflight, setPreflight] = useState<PrintPreflightResponse | null>(
     null
@@ -178,7 +204,13 @@ export function PrintImpTab({
     strategy !== DEFAULT_SETTINGS.strategy ||
     quantitiesCsv !== DEFAULT_SETTINGS.quantitiesCsv ||
     waste !== DEFAULT_SETTINGS.waste ||
-    separateFiles !== DEFAULT_SETTINGS.separateFiles
+    separateFiles !== DEFAULT_SETTINGS.separateFiles ||
+    prepressClean !== DEFAULT_SETTINGS.prepressClean ||
+    convertToCurves !== DEFAULT_SETTINGS.convertToCurves ||
+    forcePureBlackK100 !== DEFAULT_SETTINGS.forcePureBlackK100 ||
+    fixHairlines !== DEFAULT_SETTINGS.fixHairlines ||
+    minLineMm !== DEFAULT_SETTINGS.minLineMm ||
+    stripRedundantClips !== DEFAULT_SETTINGS.stripRedundantClips
 
   const canReset = Boolean(
     handoff ||
@@ -197,6 +229,9 @@ export function PrintImpTab({
       const res = await apiFetch("/api/print-imp/presets")
       const data: PrintPresetsResponse = await res.json()
       setPresets(data.presets)
+      if (data.ghostscript) {
+        setGsAvailable(Boolean(data.ghostscript.available))
+      }
       const firstKey = Object.keys(data.presets)[0]
       if (firstKey) {
         setSelectedPresetKey(firstKey)
@@ -258,6 +293,12 @@ export function PrintImpTab({
     setQuantitiesCsv(DEFAULT_SETTINGS.quantitiesCsv)
     setWaste(DEFAULT_SETTINGS.waste)
     setSeparateFiles(DEFAULT_SETTINGS.separateFiles)
+    setPrepressClean(DEFAULT_SETTINGS.prepressClean)
+    setConvertToCurves(DEFAULT_SETTINGS.convertToCurves)
+    setForcePureBlackK100(DEFAULT_SETTINGS.forcePureBlackK100)
+    setFixHairlines(DEFAULT_SETTINGS.fixHairlines)
+    setMinLineMm(DEFAULT_SETTINGS.minLineMm)
+    setStripRedundantClips(DEFAULT_SETTINGS.stripRedundantClips)
 
     setPreflightLoading(false)
     setPreflight(null)
@@ -440,6 +481,20 @@ export function PrintImpTab({
       if (quantitiesCsv.trim()) {
         fd.append("quantities_csv", quantitiesCsv.trim())
       }
+      fd.append(
+        "convert_to_curves",
+        String(prepressClean && convertToCurves && gsAvailable !== false)
+      )
+      fd.append(
+        "force_pure_black_k100",
+        String(prepressClean && forcePureBlackK100)
+      )
+      fd.append("fix_hairlines", String(prepressClean && fixHairlines))
+      fd.append("min_line_mm", minLineMm)
+      fd.append(
+        "strip_redundant_clips",
+        String(prepressClean && stripRedundantClips)
+      )
 
       const res = await apiFetch("/api/print-imp/run", {
         method: "POST",
@@ -557,7 +612,24 @@ export function PrintImpTab({
         <CardContent className="space-y-4">
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             <div className="space-y-2">
-              <Label htmlFor="printFrontFiles">Oldi (Front) PDF(lar) *</Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="printFrontFiles">Oldi (Front) PDF(lar) *</Label>
+                {frontFiles.length > 0 && (
+                  <button
+                    type="button"
+                    title="Oldi PDF(lar)ni olib tashlash"
+                    onClick={() => {
+                      setFrontFiles([])
+                      if (frontInputRef.current) frontInputRef.current.value = ""
+                      if (!handoff) setPreflight(null)
+                    }}
+                    className="inline-flex items-center gap-0.5 text-[11px] text-muted-foreground hover:text-destructive"
+                  >
+                    <X className="size-3" />
+                    <span>Olib tashlash</span>
+                  </button>
+                )}
+              </div>
               <Input
                 ref={frontInputRef}
                 id="printFrontFiles"
@@ -581,9 +653,25 @@ export function PrintImpTab({
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="printBackFile">
-                Orqa (Back) PDF (ixtiyoriy)
-              </Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="printBackFile">
+                  Orqa (Back) PDF (ixtiyoriy)
+                </Label>
+                {backFile && (
+                  <button
+                    type="button"
+                    title="Orqa PDF ni olib tashlash"
+                    onClick={() => {
+                      setBackFile(null)
+                      if (backInputRef.current) backInputRef.current.value = ""
+                    }}
+                    className="inline-flex items-center gap-0.5 text-[11px] text-muted-foreground hover:text-destructive"
+                  >
+                    <X className="size-3" />
+                    <span>Olib tashlash</span>
+                  </button>
+                )}
+              </div>
               <Input
                 ref={backInputRef}
                 id="printBackFile"
@@ -593,9 +681,32 @@ export function PrintImpTab({
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="printDielineFile">
-                Pichoq (Dieline) PDF (ixtiyoriy)
-              </Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="printDielineFile">
+                  Pichoq (Dieline) PDF (ixtiyoriy)
+                </Label>
+                {dielineFile && (
+                  <button
+                    type="button"
+                    title="Pichoq PDF ni olib tashlash"
+                    onClick={() => {
+                      setDielineFile(null)
+                      if (dielineInputRef.current)
+                        dielineInputRef.current.value = ""
+                      if (frontFiles.length > 0 || handoff) {
+                        void executePreflight(frontFiles, null, {
+                          silent: true,
+                          forceTrim: false,
+                        })
+                      }
+                    }}
+                    className="inline-flex items-center gap-0.5 text-[11px] text-muted-foreground hover:text-destructive"
+                  >
+                    <X className="size-3" />
+                    <span>Olib tashlash</span>
+                  </button>
+                )}
+              </div>
               <Input
                 ref={dielineInputRef}
                 id="printDielineFile"
@@ -969,6 +1080,110 @@ export function PrintImpTab({
             hasFrontFiles={frontFiles.length > 0 || Boolean(handoff)}
           />
 
+          {/* Optional Prepress Cleanup & Convert to Curves */}
+          <div className="rounded-lg border px-3.5 py-3">
+            <div className="flex items-center justify-between gap-4">
+              <div className="space-y-0.5">
+                <Label
+                  htmlFor="printPrepressClean"
+                  className="flex items-center gap-1.5"
+                >
+                  <Sparkles className="size-3.5 text-primary" />
+                  <span>Tozalash va Krivoy (Shriftlarni qotirish)</span>
+                </Label>
+                <p className="text-xs text-muted-foreground">
+                  Chiquvchi montaj varag'ida shriftlarni 100% vektor konturga
+                  (Curves) o'girish, qorani sof K=100% qilish va hairline
+                  tuzatish (Registration krest va rang shkalasi saqlanadi)
+                </p>
+              </div>
+              <Switch
+                id="printPrepressClean"
+                checked={prepressClean}
+                onCheckedChange={setPrepressClean}
+              />
+            </div>
+
+            {prepressClean && (
+              <div className="mt-3 grid grid-cols-1 gap-2.5 rounded-md border bg-muted/30 p-3 sm:grid-cols-2">
+                <div className="flex items-center justify-between gap-3">
+                  <Label
+                    htmlFor="printConvertToCurves"
+                    className="text-xs font-medium"
+                  >
+                    Shriftlarni krivoyga o'girish (0 shrift)
+                  </Label>
+                  <Switch
+                    id="printConvertToCurves"
+                    checked={convertToCurves && gsAvailable !== false}
+                    disabled={gsAvailable === false}
+                    onCheckedChange={setConvertToCurves}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <Label
+                    htmlFor="printForceK100"
+                    className="text-xs font-medium"
+                  >
+                    Dizayn qorasini sof K=100% qilish
+                  </Label>
+                  <Switch
+                    id="printForceK100"
+                    checked={forcePureBlackK100}
+                    onCheckedChange={setForcePureBlackK100}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Switch
+                      id="printFixHairlines"
+                      checked={fixHairlines}
+                      onCheckedChange={setFixHairlines}
+                    />
+                    <Label
+                      htmlFor="printFixHairlines"
+                      className="text-xs font-medium"
+                    >
+                      Hairline ≥ (mm)
+                    </Label>
+                  </div>
+                  <Input
+                    id="printMinLineMm"
+                    type="number"
+                    step="0.05"
+                    min="0.05"
+                    disabled={!fixHairlines}
+                    value={minLineMm}
+                    onChange={(e) => setMinLineMm(e.target.value)}
+                    className="h-7 w-20 text-xs tabular-nums"
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <Label
+                    htmlFor="printStripClips"
+                    className="text-xs font-medium"
+                  >
+                    Clipping maskalarni tozalash
+                  </Label>
+                  <Switch
+                    id="printStripClips"
+                    checked={stripRedundantClips}
+                    onCheckedChange={setStripRedundantClips}
+                  />
+                </div>
+                {gsAvailable === false && (
+                  <div className="sm:col-span-2 flex items-start gap-1.5 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-800 dark:text-amber-300">
+                    <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                    <span>
+                      Ghostscript topilmadi — shriftlarni qotirish o'chirilgan,
+                      faqat K=100%, Hairline va Clipping ishlaydi.
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           <Button size="lg" onClick={() => void handleRun()} disabled={running}>
             {running ? <Loader2 className="animate-spin" /> : <Play />}
             <span>
@@ -982,9 +1197,20 @@ export function PrintImpTab({
       {result && (
         <Card ref={resultCardRef}>
           <CardHeader>
-            <CardTitle className="flex items-center gap-2">
+            <CardTitle className="flex flex-wrap items-center gap-2">
               <CheckCircle2 className="size-4 text-emerald-600" />
-              Varaq Montaji Tayyor
+              <span>Varaq Montaji Tayyor</span>
+              {result.converted_to_curves &&
+                (result.output_fonts_count ?? 0) === 0 && (
+                  <Badge variant="secondary" className="font-normal">
+                    Krivoy (0 shrift ✓)
+                  </Badge>
+                )}
+              {result.prepress_cleaned && !result.converted_to_curves && (
+                <Badge variant="outline" className="font-normal">
+                  Prepress tozalangan
+                </Badge>
+              )}
             </CardTitle>
             <CardAction>
               <div className="flex flex-wrap items-center gap-2">

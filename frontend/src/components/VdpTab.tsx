@@ -24,6 +24,7 @@ import {
   Plus,
   QrCode,
   RotateCcw,
+  Save,
   Sparkles,
   Trash2,
   Type,
@@ -101,6 +102,28 @@ const DEFAULT_ROWS: Record<string, string>[] = [
   { SIZE: "L", ART: "ART-001", EAN13: "4620544686971", QTY: "2" },
   { SIZE: "XL", ART: "ART-001", EAN13: "4620544686988", QTY: "1" },
 ]
+
+const VDP_PRESETS_STORAGE_KEY = "printgoo_vdp_field_presets_v1"
+
+interface VdpSavedPreset {
+  id: string
+  name: string
+  widthMm: number
+  heightMm: number
+  fields: VdpFieldSpec[]
+  columns: string[]
+}
+
+function loadSavedVdpPresets(): VdpSavedPreset[] {
+  try {
+    const raw = window.localStorage.getItem(VDP_PRESETS_STORAGE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
 
 const DEFAULT_VDP_SETTINGS = {
   drawMode: false,
@@ -192,6 +215,9 @@ export function VdpTab({
   const [drawMode, setDrawMode] = useState<boolean>(DEFAULT_VDP_SETTINGS.drawMode)
   const [drawType, setDrawType] = useState<VdpFieldType>(
     DEFAULT_VDP_SETTINGS.drawType
+  )
+  const [savedPresets, setSavedPresets] = useState<VdpSavedPreset[]>(() =>
+    loadSavedVdpPresets()
   )
 
   // Tabular Data state
@@ -393,6 +419,67 @@ export function VdpTab({
   )
 
   const activeRow = rows[activeRowIdx] ?? rows[0] ?? {}
+
+  const persistPresets = (next: VdpSavedPreset[]) => {
+    setSavedPresets(next)
+    try {
+      window.localStorage.setItem(VDP_PRESETS_STORAGE_KEY, JSON.stringify(next))
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  const handleSavePreset = () => {
+    if (!template || fields.length === 0) {
+      toast.error("Saqlash uchun kamida bitta maydon belgilang")
+      return
+    }
+    const defaultName = `${template.filename.replace(/\.pdf$/i, "")} (${template.width_mm}×${template.height_mm})`
+    const input = window.prompt("Shablon (preset) nomini kiriting:", defaultName)
+    const name = input?.trim()
+    if (!name) return
+    const nextItem: VdpSavedPreset = {
+      id: `vdp_preset_${Date.now()}`,
+      name,
+      widthMm: template.width_mm,
+      heightMm: template.height_mm,
+      fields: fields.map((f) => ({ ...f, rect_mm: [...f.rect_mm] as [number, number, number, number] })),
+      columns: [...columns],
+    }
+    const filtered = savedPresets.filter((p) => p.name !== name)
+    persistPresets([nextItem, ...filtered].slice(0, 20))
+    toast.success(`"${name}" VDP shabloni saqlandi`)
+  }
+
+  const handleApplyPreset = (preset: VdpSavedPreset) => {
+    const clonedFields = preset.fields.map((f, idx) => ({
+      ...f,
+      id: `preset_f_${Date.now()}_${idx}`,
+      rect_mm: [...f.rect_mm] as [number, number, number, number],
+    }))
+    setFields(clonedFields)
+    setSelectedFieldId(clonedFields[0]?.id ?? null)
+    setServerPreviewUrl(null)
+    if (preset.columns.length > 0) {
+      const mergedCols = Array.from(new Set([...columns, ...preset.columns]))
+      setColumns(mergedCols)
+      setRows((prev) =>
+        prev.map((r) => {
+          const copy: Record<string, string> = { ...r }
+          for (const c of mergedCols) {
+            if (!(c in copy)) copy[c] = ""
+          }
+          return copy
+        })
+      )
+    }
+    toast.success(`"${preset.name}" (${clonedFields.length} maydon) qo'llandi`)
+  }
+
+  const handleDeletePreset = (id: string) => {
+    persistPresets(savedPresets.filter((p) => p.id !== id))
+    toast.success("Shablon o'chirildi")
+  }
 
   const updateSelectedField = (patch: Partial<VdpFieldSpec>) => {
     if (!selectedFieldId) return
@@ -1125,9 +1212,63 @@ export function VdpTab({
           {/* Right Column: Field List & Selected Field Properties */}
           <Card className="xl:col-span-3">
             <CardHeader className="pb-2">
-              <CardTitle className="text-sm">
-                Maydonlar ({fields.length})
-              </CardTitle>
+              <div className="flex items-center justify-between gap-2">
+                <CardTitle className="text-sm">
+                  Maydonlar ({fields.length})
+                </CardTitle>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  disabled={fields.length === 0}
+                  onClick={handleSavePreset}
+                  title="Joriy maydon koordinatalari va sozlamalarini keyingi buyurtmalar uchun shablon sifatida saqlash"
+                >
+                  <Save className="size-3" />
+                  <span>Saqlash</span>
+                </Button>
+              </div>
+              {savedPresets.length > 0 && (
+                <div className="mt-2 space-y-1">
+                  <div className="text-[10px] font-medium text-muted-foreground">
+                    Saqlangan shablonlar:
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {savedPresets.map((p) => {
+                      const sizeMatches =
+                        Math.abs(p.widthMm - template.width_mm) <= 1.5 &&
+                        Math.abs(p.heightMm - template.height_mm) <= 1.5
+                      return (
+                        <div
+                          key={p.id}
+                          className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] ${
+                            sizeMatches
+                              ? "border-emerald-500/50 bg-emerald-500/10"
+                              : "bg-muted/30"
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleApplyPreset(p)}
+                            title={`${p.name} (${p.widthMm}×${p.heightMm} mm · ${p.fields.length} maydon) ni qo'llash`}
+                            className="max-w-[130px] truncate font-medium hover:text-primary"
+                          >
+                            {p.name}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeletePreset(p.id)}
+                            title="Shablonni o'chirish"
+                            className="text-muted-foreground hover:text-destructive"
+                          >
+                            <X className="size-2.5" />
+                          </button>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
             </CardHeader>
             <CardContent className="space-y-3">
               {/* Field list pills */}
