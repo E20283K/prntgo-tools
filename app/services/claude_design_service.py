@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import glob
 import json
 import logging
@@ -14,6 +15,7 @@ import time
 import zipfile
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
 
 import fitz  # PyMuPDF
 
@@ -48,8 +50,27 @@ from app.telegram_bridge import enqueue_error_notice, enqueue_job_delivery, is_v
 logger = logging.getLogger("printhub.claude_design")
 
 PT_PER_MM = 72.0 / 25.4
-ANSI_ESCAPE_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
-URL_RE = re.compile(r"https://[^\s\"'<>]+")
+OSC8_URL_RE = re.compile(
+    r"\x1B\]8;[^;\x07\x1B\x9C]*;(https?://[^\x00-\x1F\x7F\x9C\s\"'<>`]+)(?:\x07|\x1B\\|\x9C)"
+)
+ANSI_ESCAPE_RE = re.compile(
+    r"\x1B\][^\x07\x1B\x9C]*(?:\x07|\x1B\\|\x9C)"       # 7-bit OSC sequences (OSC 8 hyperlinks, titles)
+    r"|\x9D[^\x07\x1B\x9C]*(?:\x07|\x1B\\|\x9C)"        # 8-bit C1 OSC sequences
+    r"|\x1B[PX^_][^\x1B\x07\x9C]*(?:\x1B\\|\x07|\x9C)"  # DCS / SOS / PM / APC sequences
+    r"|\x1B\[[0-?]*[ -/]*[@-~]"                         # 7-bit CSI sequences
+    r"|\x9B[0-?]*[ -/]*[@-~]"                           # 8-bit CSI sequences
+    r"|\x1B[ #%()*+\-./][0-~]"                          # 3-byte ESC sequences (charset, etc.)
+    r"|\x1B[@-OQ-WY-Z\\=<>78c]"                         # 2-byte ESC sequences (not [, ], P, X, ^, _)
+)
+INCOMPLETE_TRAILING_ESC_RE = re.compile(
+    r"\x1B(?:\][^\x07\x1B\x9C]*|[PX^_][^\x1B\x07\x9C]*|\[[0-?]*[ -/]*|[ #%()*+\-./])?$"
+)
+CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+URL_RE = re.compile(r"https://[^\s\x00-\x1f\x7f\"'<>`]+")
+_CLAUDE_AUTH_ROOT_DOMAINS = ("claude.ai", "claude.com", "anthropic.com")
+_CLAUDE_NON_AUTH_HOST_PREFIXES = ("docs.", "support.", "status.", "blog.", "www.")
+_URL_CONT_LINE_RE = re.compile(r"^[A-Za-z0-9\-._~%!$&'()*+,;=:@/?]+$")
+_PLAIN_WORD_RE = re.compile(r"^[A-Za-z]+[.:!?]*$")
 PRINT_FONTS_PACK_DIR = FONTS_DIR / "print_pack"
 CLAUDE_FONTS_CATALOG_PATH = CLAUDE_WORKSPACE_DIR / "fonts_catalog.json"
 FONT_EXTENSIONS = {".ttf", ".otf", ".ttc", ".woff2"}
@@ -477,7 +498,117 @@ def _slugify(value: str) -> str:
 
 
 def _strip_ansi(text: str) -> str:
-    return ANSI_ESCAPE_RE.sub("", text)
+    cleaned = ANSI_ESCAPE_RE.sub("", text)
+    cleaned = INCOMPLETE_TRAILING_ESC_RE.sub("", cleaned)
+    return CONTROL_CHARS_RE.sub("", cleaned)
+
+
+def _normalize_extracted_url(url: str) -> str:
+    return url.strip().rstrip(".,;:)]}>")
+
+
+def _score_claude_auth_url(url: str, *, from_osc8: bool = False) -> Optional[Tuple[int, int, int, int, str]]:
+    clean = _normalize_extracted_url(url)
+    if not clean or any(ord(ch) < 0x20 or ord(ch) == 0x7F or ch.isspace() for ch in clean):
+        return None
+    try:
+        parsed = urlparse(clean)
+    except Exception:
+        return None
+    if parsed.scheme != "https" or not parsed.hostname:
+        return None
+    host = parsed.hostname.lower()
+    if not any(host == d or host.endswith("." + d) for d in _CLAUDE_AUTH_ROOT_DOMAINS):
+        return None
+    if any(host.startswith(pref) for pref in _CLAUDE_NON_AUTH_HOST_PREFIXES):
+        return None
+
+    path = (parsed.path or "").lower()
+    query = parsed.query or ""
+    if "/oauth/authorize" in path or "/authorize" in path:
+        if not query:
+            return None
+        priority = 3
+    elif "/oauth/" in path or "/login" in path:
+        priority = 2
+    elif query:
+        priority = 1
+    else:
+        return None
+
+    low_query = query.lower()
+    non_localhost_bonus = 0 if ("localhost" in low_query or "127.0.0.1" in low_query) else 1
+    return (priority, non_localhost_bonus, 1 if from_osc8 else 0, len(clean), clean)
+
+
+def _extract_claude_oauth_url(raw_text: str, *, final: bool = False) -> Optional[str]:
+    """Extract the cleanest Claude OAuth sign-in URL from raw PTY/stdout output (OSC 8 or plain text)."""
+    candidates: List[Tuple[int, int, int, int, str]] = []
+
+    # 1. Complete OSC 8 hyperlinks carry the exact, unwrapped URL in their URI field.
+    for m in OSC8_URL_RE.finditer(raw_text):
+        scored = _score_claude_auth_url(m.group(1), from_osc8=True)
+        if scored:
+            candidates.append(scored)
+
+    # 2. Fallback: plain text after properly stripping ANSI/OSC escape sequences.
+    cleaned = _strip_ansi(raw_text)
+    lines = cleaned.splitlines()
+    ends_with_delim = final or (len(cleaned) > 0 and cleaned[-1].isspace())
+
+    for idx, line in enumerate(lines):
+        for m in URL_RE.finditer(line):
+            is_last_line = idx == len(lines) - 1
+            # Wait for trailing whitespace/newline so an in-flight plain-text URL is never truncated.
+            if is_last_line and m.end() == len(line) and not ends_with_delim:
+                continue
+
+            url = m.group(0)
+            # Reconstruct hard-wrapped multi-line full OAuth URLs (only when query params with '=' exist)
+            if "/authorize?" in url and "=" in url and m.end() == len(line.rstrip()):
+                j = idx + 1
+                prev_len = len(line.strip())
+                while j < len(lines):
+                    nxt = lines[j].strip()
+                    if not nxt or " " in nxt or "\t" in nxt:
+                        break
+                    if nxt.startswith(("http://", "https://")):
+                        break
+                    if not _URL_CONT_LINE_RE.fullmatch(nxt):
+                        break
+                    has_query_sig = any(ch in nxt for ch in ("&", "=", "%"))
+                    if not has_query_sig:
+                        if prev_len < 60 or nxt.endswith((".", ":", "!", "?")) or _PLAIN_WORD_RE.fullmatch(nxt):
+                            break
+                    if j == len(lines) - 1 and not ends_with_delim:
+                        url = ""
+                        break
+                    url += nxt
+                    prev_len = len(nxt)
+                    j += 1
+
+            if url:
+                scored = _score_claude_auth_url(url, from_osc8=False)
+                if scored:
+                    candidates.append(scored)
+
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
+    return candidates[-1][4]
+
+
+def _clean_login_output_lines(raw_text: str) -> List[str]:
+    cleaned = _strip_ansi(raw_text).replace("\r\n", "\n")
+    lines: List[str] = []
+    for raw_line in cleaned.split("\n"):
+        parts = [p.strip() for p in raw_line.split("\r") if p.strip()]
+        if not parts:
+            continue
+        line = parts[-1]
+        if not lines or lines[-1] != line:
+            lines.append(line)
+    return lines[-30:]
 
 
 def _merge_claude_settings(settings_file: Path) -> None:
@@ -675,6 +806,20 @@ class _LoginSession:
 _LOGIN_SESSION = _LoginSession()
 
 
+def _update_login_session_from_raw(p: subprocess.Popen, raw_text: str, *, final: bool = False) -> None:
+    lines = _clean_login_output_lines(raw_text)
+    candidate_url = _extract_claude_oauth_url(raw_text, final=final)
+    with _LOGIN_SESSION.lock:
+        if _LOGIN_SESSION.proc is not p:
+            return
+        _LOGIN_SESSION.output_lines = lines
+        if candidate_url:
+            _LOGIN_SESSION.oauth_url = candidate_url
+            _LOGIN_SESSION.message = (
+                "Quyidagi havolani ochib, Claude obunangiz bilan kiring va tasdiqlash kodini kiriting."
+            )
+
+
 def start_claude_login() -> Dict[str, Any]:
     """Launch `claude auth login` (or `claude login`) and capture the OAuth URL."""
     claude_bin = shutil.which("claude")
@@ -690,14 +835,27 @@ def start_claude_login() -> Dict[str, Any]:
 
         env = _build_claude_env()
         env.pop("CI", None)
+        env.pop("DISPLAY", None)
+        env.pop("WAYLAND_DISPLAY", None)
         env["TERM"] = "xterm-256color"
-        env["BROWSER"] = "echo"
+        env["COLUMNS"] = "600"
+        env["BROWSER"] = "false" if os.name == "posix" else "echo"
+        env.setdefault("CLAUDE_CODE_FULL_SIGN_IN_LINK", "1")
 
         # Use pty on POSIX (Linux VPS / Docker) so interactive CLI prints OAuth URL properly
         if os.name == "posix":
+            import fcntl
             import pty
+            import struct
+            import termios
 
             master_fd, slave_fd = pty.openpty()
+            try:
+                winsize = struct.pack("HHHH", 40, 600, 0, 0)
+                fcntl.ioctl(slave_fd, termios.TIOCSWINSZ, winsize)
+            except Exception:
+                pass
+
             proc = subprocess.Popen(
                 [claude_bin, "auth", "login"],
                 stdin=slave_fd,
@@ -712,30 +870,27 @@ def start_claude_login() -> Dict[str, Any]:
             _LOGIN_SESSION.master_fd = master_fd
 
             def _reader_posix(fd: int, p: subprocess.Popen) -> None:
-                buf = ""
+                decoder = codecs.getincrementaldecoder("utf-8")("replace")
+                raw_buf = ""
                 while True:
                     try:
-                        chunk = os.read(fd, 1024)
+                        chunk = os.read(fd, 4096)
                         if not chunk:
                             break
-                        text = _strip_ansi(chunk.decode("utf-8", errors="replace"))
-                        buf += text
-                        for line in buf.splitlines():
-                            clean_line = line.strip()
-                            if clean_line:
-                                with _LOGIN_SESSION.lock:
-                                    if clean_line not in _LOGIN_SESSION.output_lines:
-                                        _LOGIN_SESSION.output_lines.append(clean_line)
-                                    m = URL_RE.search(clean_line)
-                                    if m and ("claude.ai" in m.group(0) or "anthropic.com" in m.group(0)):
-                                        _LOGIN_SESSION.oauth_url = m.group(0)
-                                        _LOGIN_SESSION.message = (
-                                            "Quyidagi havolani ochib, Claude obunangiz bilan kiring va tasdiqlash kodini kiriting."
-                                        )
+                        raw_buf += decoder.decode(chunk, final=False)
+                        if len(raw_buf) > 65536:
+                            raw_buf = raw_buf[-65536:]
+                        _update_login_session_from_raw(p, raw_buf, final=False)
                     except OSError:
                         break
+                tail = decoder.decode(b"", final=True)
+                if tail:
+                    raw_buf += tail
+                _update_login_session_from_raw(p, raw_buf, final=True)
                 rc = p.wait()
                 with _LOGIN_SESSION.lock:
+                    if _LOGIN_SESSION.proc is not p:
+                        return
                     if rc == 0:
                         _LOGIN_SESSION.status = "completed"
                         _LOGIN_SESSION.message = "Claude Code muvaffaqiyatli ulandi!"
@@ -760,30 +915,33 @@ def start_claude_login() -> Dict[str, Any]:
 
             def _reader_win(p: subprocess.Popen) -> None:
                 assert p.stdout is not None
+                raw_buf = ""
                 for raw_line in p.stdout:
-                    clean_line = _strip_ansi(raw_line).strip()
-                    if clean_line:
-                        with _LOGIN_SESSION.lock:
-                            _LOGIN_SESSION.output_lines.append(clean_line)
-                            m = URL_RE.search(clean_line)
-                            if m:
-                                _LOGIN_SESSION.oauth_url = m.group(0)
-                                _LOGIN_SESSION.message = (
-                                    "Havolani brauzerda ochib, olingan kodni kiriting."
-                                )
+                    raw_buf += raw_line
+                    if len(raw_buf) > 65536:
+                        raw_buf = raw_buf[-65536:]
+                    _update_login_session_from_raw(p, raw_buf, final=False)
+                _update_login_session_from_raw(p, raw_buf, final=True)
                 rc = p.wait()
                 with _LOGIN_SESSION.lock:
-                    _LOGIN_SESSION.status = "completed" if rc == 0 else "error"
+                    if _LOGIN_SESSION.proc is not p:
+                        return
+                    if rc == 0:
+                        _LOGIN_SESSION.status = "completed"
+                        _LOGIN_SESSION.message = "Claude Code muvaffaqiyatli ulandi!"
+                    elif _LOGIN_SESSION.status == "waiting_for_code":
+                        _LOGIN_SESSION.status = "error"
+                        _LOGIN_SESSION.message = f"Login jarayoni yakunlandi (kod: {rc})."
 
             threading.Thread(target=_reader_win, args=(proc,), daemon=True).start()
 
-    # Wait up to 4 seconds for the OAuth URL to appear
-    deadline = time.time() + 4.0
+    # Wait up to 10 seconds for the OAuth URL to appear
+    deadline = time.time() + 10.0
     while time.time() < deadline:
         with _LOGIN_SESSION.lock:
             if _LOGIN_SESSION.oauth_url or _LOGIN_SESSION.status in ("completed", "error"):
                 break
-        time.sleep(0.25)
+        time.sleep(0.15)
 
     return get_login_session_state()
 
@@ -800,20 +958,29 @@ def submit_claude_login_code(code: str) -> Dict[str, Any]:
         if not proc or proc.poll() is not None:
             raise RuntimeError("Faol login jarayoni topilmadi. Qaytadan 'Login boshlash' tugmasini bosing.")
 
-        payload = (clean_code + "\n").encode("utf-8")
         if master_fd is not None:
-            os.write(master_fd, payload)
+            os.write(master_fd, clean_code.encode("utf-8"))
         elif proc.stdin is not None:
             proc.stdin.write(clean_code + "\n")
             proc.stdin.flush()
 
-    # Wait up to 5 seconds for completion
-    deadline = time.time() + 5.0
+    if master_fd is not None:
+        # Send Enter (\r) separately so raw-mode TUI inputs treat it as submit rather than pasted text
+        time.sleep(0.15)
+        with _LOGIN_SESSION.lock:
+            if _LOGIN_SESSION.proc is proc and _LOGIN_SESSION.master_fd == master_fd and proc.poll() is None:
+                try:
+                    os.write(master_fd, b"\r")
+                except OSError:
+                    pass
+
+    # Wait up to 8 seconds for completion
+    deadline = time.time() + 8.0
     while time.time() < deadline:
         with _LOGIN_SESSION.lock:
-            if _LOGIN_SESSION.status in ("completed", "error"):
+            if _LOGIN_SESSION.proc is not proc or _LOGIN_SESSION.status in ("completed", "error"):
                 break
-        time.sleep(0.3)
+        time.sleep(0.25)
 
     return get_login_session_state()
 
@@ -1028,7 +1195,7 @@ def _check_claude_auth(claude_installed: bool) -> Dict[str, Any]:
                         logged_in = bool(parsed.get("loggedIn") or parsed.get("authenticated"))
                         if logged_in:
                             authenticated = True
-                            auth_method = parsed.get("authMethod") or parsed.get(" subscriptionType") or "subscription"
+                            auth_method = parsed.get("authMethod") or parsed.get("subscriptionType") or "subscription"
                             email = parsed.get("email") or parsed.get("account", {}).get("email") or ""
                             sub = parsed.get("subscriptionType") or ""
                             account_info = " · ".join(x for x in [email, sub, auth_method] if x) or "Claude Subscription"
